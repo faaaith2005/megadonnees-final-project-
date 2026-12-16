@@ -1,6 +1,8 @@
 target/
 .idea/
-data/*
-!data/LISEZMOI.txt
-sortie/
 *.iml
+.DS_Store
+out/
+data/
+datasource/
+sortie/
