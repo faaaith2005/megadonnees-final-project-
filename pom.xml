@@ -53,6 +53,12 @@
             <artifactId>spark-sql-kafka-0-10_${scala.binary.version}</artifactId>
             <version>${spark.version}</version>
         </dependency>
+
+        <dependency>
+            <groupId>io.graphframes</groupId>
+            <artifactId>graphframes-spark3_${scala.binary.version}</artifactId>
+            <version>0.9.3</version>
+        </dependency>
     </dependencies>
 
     <build>
