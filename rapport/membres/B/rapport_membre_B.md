@@ -41,10 +41,10 @@ Pour que le transfert d'importance s'effectue du perdant vers le vainqueur (conf
 * **Observation et comparaison avec le nombre brut de victoires :**  
   En comptant uniquement le nombre de matchs gagnés, **Novak Djokovic** (4 victoires) et **Roger Federer** (4 victoires) sont à égalité devant **Rafael Nadal** (3 victoires), suivis de Stan Wawrinka (2), Andy Murray (1), Kei Nishikori (1), Tomas Berdych (0) et David Ferrer (0). En revanche, **PageRank** départage nettement les deux premiers en plaçant **Novak Djokovic en 1ère position (3.3831)** devant **Roger Federer (3.2665)** et **Rafael Nadal (0.3909)**. En effet, PageRank pondère non seulement le volume de victoires, mais aussi le prestige (score) des adversaires battus : battre Federer en finale et Nadal en demi-finale transfère davantage d'importance que de battre des joueurs éliminés dès les phases de poules.
 
-![Exécution de TennisB - Questions 9 à 12](docs/images/tennis_q9_q12.png)
+![Exécution de TennisB - Questions 9 à 12](images/tennis_q9_q12.png)
 *Figure 1a : Confrontations multiples et degrés entrants/sortants (`TennisB.scala`, Q9 à Q12).*
 
-![Top 3 PageRank et comparaison avec le nombre de victoires](docs/images/tennis_q13_pagerank.png)  
+![Top 3 PageRank et comparaison avec le nombre de victoires](images/tennis_q13_pagerank.png)  
 *Figure 1b : Classement PageRank sur le graphe inversé et comparaison avec les victoires brutes (`TennisB.scala`, Q13).*
 
 ---
@@ -82,7 +82,7 @@ De plus, une méthode `AirbnbB.preparerDonnees(spark)` a été factorisée pour 
 
 *Aperçu des 5 premières lignes transformées par le pipeline `AirbnbB.scala` (avant optimisation des hyperparamètres).*
 
-![Exécution du pipeline MLlib dans AirbnbB.scala](docs/images/airbnb_pipeline.png)  
+![Exécution du pipeline MLlib dans AirbnbB.scala](images/airbnb_pipeline.png)  
 *Figure 2 : Vérification du pipeline MLlib (4 789 annonces, 5 étapes) et aperçu des transformations dans `AirbnbB.scala`.*
 
 ---
@@ -105,8 +105,8 @@ La classe `Job3Producer` lit le jeu de test préparé par `Job1Preparation` (`so
 * **Identifiant stable et horodatage :** chaque message JSON conserve `event_id` (utilisé également comme clé de partitionnement Kafka), les métadonnées (`flow_id`, `source_ip`, `source_port`, `destination_ip`, `protocol`, `timestamp`), toutes les features numériques et un champ **`published_at`** ajouté au moment de l'envoi.
 * **Débit configurable :** 500 événements publiés progressivement à un intervalle configurable (`200 ms`, taille ≈ `1 906–2 313 octets/message`).
 
-![Exécution du producteur Kafka Job3Producer.scala](docs/images/job3_producer.png)  
+![Exécution du producteur Kafka Job3Producer.scala](images/job3_producer.png)  
 *Figure 3 : Exécution du producteur Kafka `Job3Producer.scala` (500 événements publiés sur `network-events`).*
 
-![Messages JSON consommés depuis le topic network-events](docs/images/kafka_consumer.png)  
+![Messages JSON consommés depuis le topic network-events](images/kafka_consumer.png)  
 *Figure 4 : Messages JSON publiés dans le topic Kafka `network-events` (sans la colonne `label`).*

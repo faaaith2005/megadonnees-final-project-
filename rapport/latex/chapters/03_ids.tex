@@ -1,0 +1,561 @@
+% ======================================================================
+%  Chapitre 3 — Système de détection d'intrusions en temps réel
+% ======================================================================
+\chapter{Détection d'intrusions en temps réel}\label{chap:ids}
+
+Ce projet construit un système de détection d'intrusions (IDS) sur le jeu
+CICIDS2017, qui contient du trafic bénin et quatorze familles d'attaques réseau
+décrites par des caractéristiques de flux. Il enchaîne six jobs : deux jobs batch
+préparent les données et entraînent le modèle, puis quatre jobs streaming simulent
+le trafic, le classent, publient les alertes et supervisent le système
+(\autoref{fig:architecture}).
+
+\begin{figure}[H]\centering
+\renewcommand{\code}[1]{\texttt{\begingroup\let\_\codeus #1\endgroup}}
+\begin{tikzpicture}[
+  job/.style={draw=uemfnavy, fill=lessonbg, rounded corners=2pt, align=center,
+              font=\scriptsize, minimum height=1.0cm, text width=2.3cm},
+  sto/.style={draw=uemfteal, fill=white, align=center, font=\scriptsize,
+              minimum height=0.9cm, text width=2.6cm},
+  arr/.style={-{Stealth[length=2mm]}, uemfteal, thick},
+  lab/.style={font=\scriptsize\itshape, text=softgrey}]
+% ligne batch
+\node[lab, anchor=west] at (-1.4,1.25) {Batch};
+\node[sto] (csv) at (0,0) {CSV CICIDS2017};
+\node[job] (j1) at (3.4,0) {\textbf{Job 1} (A)\\préparation};
+\node[job] (j2) at (6.6,0) {\textbf{Job 2} (A)\\entraînement};
+\node[sto] (mod) at (10.1,0) {\code{modele\_final}\\(PipelineModel)};
+\draw[arr] (csv) -- (j1); \draw[arr] (j1) -- (j2); \draw[arr] (j2) -- (mod);
+% ligne streaming
+\node[lab, anchor=west] at (-1.4,-1.3) {Streaming};
+\node[job] (j3) at (0,-3.7) {\textbf{Job 3} (B)\\producteur};
+\node[sto] (ne) at (3.4,-3.7) {topic Kafka\\\code{network-events}};
+\node[job] (j4) at (6.6,-1.9) {\textbf{Job 4} (C)\\détection};
+\node[job] (j5) at (6.6,-3.7) {\textbf{Job 5} (D)\\alertes};
+\node[job] (j6) at (6.6,-5.5) {\textbf{Job 6} (D)\\supervision};
+\node[sto] (co) at (10.1,-1.9) {console\\(prédictions)};
+\node[sto] (ia) at (10.1,-3.1) {topic Kafka\\\code{intrusion-alerts}};
+\node[sto] (hd) at (10.1,-4.3) {HDFS \code{/user/ids/alerts}\\(Parquet par date)};
+\node[sto] (tb) at (10.1,-5.5) {tables \code{memory}\\(tableau de bord)};
+\draw[arr] (j1.south) |- node[lab, pos=0.25, right]{\code{sortie/test}} (j3.north);
+\draw[arr] (j3) -- (ne);
+\draw[arr] (ne.east) -- (j4.west); \draw[arr] (ne) -- (j5); \draw[arr] (ne.east) -- (j6.west);
+\draw[arr] (j4) -- (co); \draw[arr] (j5.east) -- (ia.west); \draw[arr] (j5.east) -- (hd.west);
+\draw[arr] (j6.east) -- (tb.west);
+\draw[arr, dashed] (mod.south) -- (10.1,-0.95) -- node[lab, above]{modèle des jobs 4 à 6} (6.6,-0.95) -- (j4.north);
+\end{tikzpicture}
+\caption{Architecture du système de détection d'intrusions}\label{fig:architecture}
+\end{figure}
+
+Les jobs 4, 5 et 6 chargent le même modèle (\fpath{modele\_final/modele}) et la même
+liste de variables (\fpath{modele\_final/features.txt}). Le producteur retire le
+label avant l'envoi : en streaming, le modèle ne voit que les variables descriptives.
+
+% ----------------------------------------------------------------------
+\section{Environnement Kafka et HDFS}
+\membre{Jade-Dine Atanda ALABI (membre B) --- \code{scripts/setup\_kafka\_hdfs.sh}}
+
+Le script crée l'arborescence HDFS (\fpath{/user/ids/alerts} pour les alertes et
+\fpath{/user/ids/checkpoints} pour les checkpoints), démarre un broker Kafka en mode
+KRaft (sans ZooKeeper) sur \code{localhost:9092}, puis crée les deux topics imposés
+par le sujet. Chaque topic a \textbf{3 partitions} et un facteur de réplication de 1,
+car il n'y a qu'un broker. Le dossier d'installation de Kafka se règle avec la
+variable \code{KAFKA\_DIR}.
+
+\begin{shell}
+kafka-topics.sh --create --if-not-exists --topic network-events \
+  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
+kafka-topics.sh --create --if-not-exists --topic intrusion-alerts \
+  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
+\end{shell}
+
+Les jobs 5 et 6 ont été exécutés sur une autre machine, avec Kafka 3.9 en mode
+ZooKeeper et HDFS 3.3.6 (un seul DataNode). Les topics y ont été créés avec les mêmes
+paramètres : le code Spark ne dépend pas du mode de Kafka.
+
+% ----------------------------------------------------------------------
+\section{Job 1 : exploration et préparation des données}
+\membre{Imane MALIKI (membre A) --- \code{Job1Preparation.scala}}
+
+\paragraph{Chargement et structure.} Les fichiers CSV de CICIDS2017 sont lus depuis
+\fpath{datasource/cicids}. Les noms de colonnes sont normalisés
+(\code{Flow Bytes/s} devient \code{flow\_bytes\_s}) et la colonne
+\code{Fwd Header Length}, présente deux fois, n'est gardée qu'une fois. Le mode ANSI
+est désactivé pour qu'une valeur illisible devienne \code{null} au lieu d'arrêter le
+traitement. Le jeu brut compte \textbf{3\,119\,345 lignes} et 84 colonnes, dont
+2\,830\,743 lignes non vides. La cible est \code{label}. Les identifiants des flux
+(\code{flow\_id}, adresses, port source, \code{timestamp}) sont gardés pour les alertes
+mais exclus de l'apprentissage.
+
+\paragraph{Distribution des classes.} Le jeu contient 15 catégories : le trafic
+normal (BENIGN) et 14 types d'attaques. BENIGN représente 80,30\,\% des flux, et le
+déséquilibre atteint 206\,645 pour 1 entre BENIGN et Heartbleed, qui ne compte que
+11 flux. L'accuracy seule ne suffit donc pas pour évaluer les modèles.
+
+\capture[0.8]{A/job1_distribution}{Distribution des classes de CICIDS2017 (membre A)}
+
+\paragraph{Nettoyage.} Chaque événement reçoit un identifiant stable,
+\code{event\_id}, calculé comme l'empreinte SHA-256 de toutes ses colonnes. Les
+variables sont converties en nombres, puis les lignes ayant une valeur manquante, une
+valeur infinie ou une durée négative sont supprimées (2\,982 lignes), ainsi que les
+doublons (306\,840 lignes). Il reste \textbf{2\,520\,921 lignes}. La réduction est
+très marquée pour PortScan, qui passe de 158\,930 à 90\,694 flux.
+
+\paragraph{Variables catégorielles.} \code{protocol} est la seule variable
+catégorielle. Ses trois valeurs (6 pour TCP, 17 pour UDP et 0) sont indexées puis
+encodées en one-hot, et la cible est indexée :
+
+\begin{scala}
+val indexProtocole = new StringIndexer().setInputCol("protocol").setOutputCol("protocol_index")
+val oneHot = new OneHotEncoder().setInputCol("protocol_index").setOutputCol("protocol_vec")
+val indexLabel = new StringIndexer().setInputCol("label").setOutputCol("label_index")
+val dfEncode = new Pipeline().setStages(Array(indexProtocole, oneHot, indexLabel))
+  .fit(df).transform(df)
+\end{scala}
+
+\paragraph{Préparation et découpage.} Sur les 78 variables descriptives, huit
+colonnes constantes sont supprimées, ce qui laisse \textbf{70 variables}, enregistrées
+dans \fpath{features.txt}. La séparation 80/20 est faite classe par classe, pour que
+chaque type d'attaque soit présent dans les deux jeux : on obtient 2\,017\,305 lignes
+d'entraînement et 503\,616 lignes de test, enregistrées en Parquet
+(\fpath{sortie/train} et \fpath{sortie/test}).
+
+% ----------------------------------------------------------------------
+\section{Job 2 : entraînement et sélection du modèle}
+\membre{Imane MALIKI (membre A) --- \code{Job2Training.scala}}
+
+\paragraph{Échantillon et pondération.} La constante \code{Fraction} règle la part de
+l'entraînement utilisée. Les résultats ci-dessous ont été obtenus avec 5\,\% des
+données, les classes de moins de 5\,000 lignes étant gardées en entier
+(\code{sampleBy}), soit 118\,867 lignes. Une part de 20\,\% de cet échantillon sert
+de validation. Pour compenser le déséquilibre, chaque classe $c$ reçoit le poids
+$w_c=\sqrt{n_{\max}/n_c}$ : la racine carrée renforce les classes rares sans trop
+augmenter les faux positifs.
+
+\paragraph{Pipeline.} Le pipeline indexe et encode \code{protocol}, assemble les
+variables, les normalise (\code{StandardScaler}, utile à la régression logistique),
+applique le classifieur et redonne le nom de la classe (\code{IndexToString}). Le
+label est indexé à part, car il n'existe pas en streaming. Le modèle sauvegardé
+contient donc toutes les transformations nécessaires à l'inférence.
+
+\begin{scala}
+def pipeline(algo: PipelineStage) = new Pipeline().setStages(
+  Array(indexProtocole, oneHot, assembleur, normaliseur, algo, retourNom))
+\end{scala}
+
+\paragraph{Comparaison en validation.} Trois modèles sont entraînés avec les poids
+des classes : une régression logistique, un arbre de décision (profondeur 12) et une
+forêt aléatoire (30 arbres de profondeur 12).
+
+\begin{table}[H]\centering
+\caption{Comparaison des trois modèles sur la validation}\label{tab:job2-val}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Mesure} & \textbf{Logistic Regression} & \textbf{Decision Tree} & \textbf{Random Forest} \\
+\midrule
+Accuracy & 0,9026 & 0,9762 & \textbf{0,9879} \\
+Précision pondérée & 0,9183 & 0,9819 & \textbf{0,9907} \\
+Rappel pondéré & 0,9026 & 0,9762 & \textbf{0,9879} \\
+F1 pondéré & 0,9052 & 0,9761 & \textbf{0,9866} \\
+Macro F1 & 0,6503 & 0,7942 & \textbf{0,8208} \\
+Taux de faux positifs & 0,1013 & 0,0215 & \textbf{0,0083} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Sélection.} Le critère est le macro F1, qui donne le même poids à chaque
+classe, puis le taux de faux positifs en cas d'égalité. La forêt aléatoire est
+retenue : elle a le meilleur macro F1 et le plus faible taux de faux positifs (moins
+de 1\,\% du trafic bénin signalé à tort). Elle détecte cependant mal les attaques XSS
+et les injections SQL, très rares.
+
+\paragraph{Évaluation finale sur le test.} La forêt est réentraînée sur tout
+l'échantillon d'entraînement, sauvegardée, rechargée pour vérifier qu'elle est
+utilisable, puis évaluée sur les 503\,616 lignes du test.
+
+\capture[0.72]{A/job2_test}{Forêt aléatoire : métriques par classe sur le jeu de test (membre A)}
+
+Sur le test, l'accuracy vaut 0,9914, le F1 pondéré 0,9937, le macro F1 0,7825 et le
+taux de faux positifs 0,0083. La plupart des familles d'attaques ont un F1 supérieur à
+0,98 (DDoS, DoS Hulk, PortScan, FTP-Patator, SSH-Patator\dots). Les faiblesses sont
+nettes sur les classes rares ou proches du trafic web normal : Bot (précision de 0,13
+pour un rappel de 0,99 : 2\,643 flux bénins sont classés Bot à tort), Web Attack -- Brute Force
+(F1 de 0,43), Sql Injection (5 flux, F1 de 0,29) et XSS (F1 de 0,06). Les variables les
+plus importantes sont le port de destination (0,070), la taille maximale des paquets
+aller (0,036) et le volume total des paquets aller (0,034). Les matrices de confusion
+sont données en \autoref{annexe:matrices}.
+
+% ----------------------------------------------------------------------
+\section{Job 3 : producteur Kafka}
+\membre{Jade-Dine Atanda ALABI (membre B) --- \code{Job3Producer.scala}}
+
+Le producteur lit le jeu de test préparé par le Job 1 (\fpath{sortie/test}), retire la
+colonne \code{label}, mélange les événements (\code{orderBy(rand(42))}) pour mêler
+trafic bénin et attaques, puis publie chaque événement en JSON dans le topic
+\code{network-events}. Le message contient \code{event\_id}, les métadonnées du flux,
+les 70 variables et un champ \code{published\_at}. La clé du message est
+\code{event\_id}, ce qui répartit les messages entre les trois partitions par hachage.
+
+\begin{scala}
+val record = new ProducerRecord[String, String](topicName, eventId, payload)
+producer.send(record)
+...
+if (intervalleMs > 0) Thread.sleep(intervalleMs)
+\end{scala}
+
+L'intervalle entre deux envois (200~ms par défaut) et le nombre d'événements (500 par
+défaut) sont des arguments du programme : on contrôle ainsi le débit de publication.
+Chaque message pèse environ 1\,900 à 2\,300 octets.
+
+\capture[0.8]{B/job3_producer}{Exécution du producteur : 500 événements publiés (membre B)}
+
+% ----------------------------------------------------------------------
+\section{Job 4 : détection des intrusions en streaming}
+\membre{Hanae TALEBI (membre C) --- \code{Job4Streaming.scala}}
+
+\paragraph{Lecture et désérialisation.} Le Job 4 lit \code{network-events}
+(\code{startingOffsets = earliest}) et désérialise le JSON avec un schéma explicite :
+identifiants et adresses en chaînes, horodatages en \code{timestamp} et les 70
+variables en \code{double}. Un schéma explicite évite l'inférence et transforme un
+message mal formé en champs \code{null} au lieu d'arrêter le flux.
+
+\paragraph{Validation et classification.} Un événement est valide si son
+identifiant, son timestamp et toutes ses variables sont présents et ne valent pas
+NaN, car la forêt ne tolère pas de valeurs manquantes. Dans \code{foreachBatch}, le
+micro-batch est mis en cache, les événements valides passent dans le modèle et les
+invalides sont affichés à part, sans interrompre le flux. La confiance est la plus
+grande probabilité donnée par la forêt ; le statut vaut \code{normal} si la classe
+prédite est BENIGN et \code{suspect} sinon.
+
+\begin{scala}
+val resultats = modele.transform(lot.filter(valide)).select(
+  col("event_id"), col("timestamp"), col("source_ip"), col("destination_ip"),
+  col("protocol"), col("predicted_label"),
+  round(array_max(vector_to_array(col("probability"))), 4).alias("confiance"),
+  when(col("predicted_label") === "BENIGN", "normal").otherwise("suspect").alias("statut"))
+\end{scala}
+
+\paragraph{Déclenchement.} Le trigger est un \code{ProcessingTime} lu dans la variable
+d'environnement \code{TRIGGER} (5 secondes par défaut) : on peut changer la durée du
+micro-batch sans recompiler. Chaque micro-batch affiche son temps de traitement.
+
+\paragraph{Tests.} Sur des messages synthétiques, un message valide est classé
+BENIGN (confiance 0,8713) et un message invalide est bien rejeté. Sur des données
+réelles (Job 3, 500 événements), les micro-batchs détectent des attaques DDoS
+(confiance 0,9998) et DoS Hulk (confiance 1,0) venant de 172.16.0.1 vers
+192.168.10.50.
+
+\capture[0.9]{C/job4_synthetique}{Job 4 sur des messages synthétiques : un événement valide, un invalide rejeté (membre C)}
+\capture[0.9]{C/job4_ddos}{Job 4 sur des événements réels : détection d'une attaque DDoS (membre C)}
+
+Les temps observés sur les premiers micro-batchs (6,9 à 12,4~s) comprennent le
+démarrage de Spark et le chargement du modèle. Une fois le système lancé, un
+micro-batch de quelques événements prend environ 1 à 1,5~s (mesure du Job 5,
+\autoref{sec:job5-perf}).
+
+% ----------------------------------------------------------------------
+\section{Job 5 : publication et stockage des alertes}\label{sec:job5}
+\membre{Ayman BOUATTANE (membre D) --- \code{Job5Alertes.scala}}
+
+Le Job 5 reprend la lecture et la classification du Job 4, ne garde que les
+événements suspects et les envoie vers trois récepteurs. Chaque étape est une
+fonction appelée depuis \code{main}.
+
+\subsection{Lecture, classification et contenu des alertes}
+
+La fonction \code{fromKafka} lit le topic et désérialise le JSON avec le même schéma
+que le Job 4. Elle garde aussi le timestamp du message Kafka, renommé \code{recu\_a} :
+c'est l'instant où l'événement a été publié.
+
+\begin{scala}
+val kafkaDF = spark.readStream.format("kafka")
+  .option("kafka.bootstrap.servers", "localhost:9092")
+  .option("subscribe", "network-events")
+  .option("startingOffsets", "earliest")
+  .load()
+// Le timestamp du message Kafka est l'instant où l'événement a été publié
+val eventsDF = kafkaDF.select('value.cast(StringType).as("json"), 'timestamp.as("recu_a"))
+  .withColumn("e", from_json('json, eventSchema))
+  .select("recu_a", "e.*")
+\end{scala}
+
+La fonction \code{detection} applique le modèle aux événements valides, et la fonction
+\code{alertes} sélectionne les informations demandées par le sujet. La colonne
+\code{date}, tirée du timestamp de l'événement, sert à ranger les fichiers.
+
+\begin{scala}
+val alertsDF = predictionsDF.filter('statut === "suspect")
+  .select('event_id, 'timestamp, 'source_ip, 'destination_ip,
+    'protocol.cast(IntegerType).as("protocol"),
+    'predicted_label.as("type_intrusion"), 'confiance, 'recu_a,
+    to_date('timestamp).as("date"))
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Informations conservées pour chaque alerte}\label{tab:alerte}
+\begin{tabularx}{\linewidth}{L{3.2cm}X}
+\toprule
+\textbf{Champ} & \textbf{Contenu} \\
+\midrule
+\code{event\_id} & Identifiant stable de l'événement (empreinte SHA-256 créée au Job 1) \\
+\code{timestamp} & Date et heure de l'événement réseau \\
+\code{source\_ip}, \code{destination\_ip} & Adresses IP source et destination \\
+\code{protocol} & Protocole réseau (6 = TCP, 17 = UDP) \\
+\code{type\_intrusion} & Classe d'attaque prédite par le modèle \\
+\code{confiance} & Probabilité de la classe prédite (score de confiance du modèle) \\
+\code{recu\_a} & Instant de publication du message dans Kafka \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Les trois récepteurs}
+
+Les trois requêtes partagent le même DataFrame d'alertes. Leurs checkpoints sont dans
+HDFS et non sur le disque local, pour survivre à la perte de la machine qui exécute
+le job.
+
+\begin{scala}
+// Publication des alertes dans le topic intrusion-alerts : clé = event_id, valeur = JSON
+val alertsSinkDF = alertsDF.select('event_id.as("key"),
+  to_json(struct('event_id, 'timestamp, 'source_ip, 'destination_ip, 'protocol,
+    'type_intrusion, 'confiance, 'recu_a)).as("value"))
+alertsSinkDF.writeStream.format("kafka")
+  .option("kafka.bootstrap.servers", "localhost:9092")
+  .option("topic", "intrusion-alerts")
+  .outputMode("append")
+  .option("checkpointLocation", s"$BASE/checkpoints/alertes_kafka")
+  .trigger(Trigger.ProcessingTime(TRIGGER)).start()
+
+// Conservation des alertes dans HDFS : fichiers parquet rangés par date (date=yyyy-MM-dd)
+alertsDF.writeStream.outputMode("append").format("parquet")
+  .partitionBy("date")
+  .option("path", s"$BASE/alerts")
+  .option("checkpointLocation", s"$BASE/checkpoints/alertes_hdfs")
+  .trigger(Trigger.ProcessingTime(TRIGGER)).start()
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Récepteurs du Job 5}\label{tab:recepteurs}
+\small
+\begin{tabularx}{\linewidth}{L{2.2cm}XL{1.3cm}L{4.6cm}}
+\toprule
+\textbf{Requête} & \textbf{Récepteur} & \textbf{Mode} & \textbf{Checkpoint} \\
+\midrule
+Publication & Kafka, topic \code{intrusion-alerts}, clé \code{event\_id}, valeur JSON & append & \fpath{/user/ids/checkpoints/alertes_kafka} \\
+Historique & Parquet dans \fpath{/user/ids/alerts}, \code{partitionBy("date")} & append & \fpath{/user/ids/checkpoints/alertes_hdfs} \\
+Contrôle & Console & append & -- \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Organisation par date.} Les alertes sont rangées dans un dossier par date
+d'événement (\code{date=2017-07-05}, etc.). Pour consulter les attaques d'un jour,
+Spark ne lit que le dossier correspondant (\emph{partition pruning}). Le dossier
+\fpath{\_spark\_metadata} du récepteur fichier garde la liste des fichiers validés à
+chaque micro-batch, ce qui rend l'écriture dans HDFS \emph{exactly-once}.
+
+\paragraph{Checkpoint durable.} En cas d'arrêt, chaque requête reprend aux offsets
+Kafka enregistrés dans son checkpoint. Nous l'avons vérifié : relancé après un arrêt,
+le Job 5 a repris à l'offset 1\,400 et n'a traité que les 600 nouveaux événements. La
+publication dans Kafka est, elle, \emph{at-least-once} : après une panne, une alerte
+peut être publiée une seconde fois, et \code{event\_id} permet alors au consommateur de
+la dédoublonner. Comme HDFS et les topics n'ont qu'une machine, le facteur de
+réplication est fixé à 1 (\code{spark.hadoop.dfs.replication}).
+
+\subsection{Résultats}
+
+À la fin des essais, le topic \code{network-events} contenait 3\,100 messages. Les
+alertes ont été vérifiées dans les deux récepteurs durables :
+
+\begin{itemize}
+  \item \textbf{HDFS} contient \textbf{587 alertes}, exactement le nombre d'événements
+        suspects compté par le Job 6 sur les mêmes 3\,100 messages : 7 le 4 juillet 2017,
+        280 le 5, 3 le 6 et 297 le 7. Cette répartition suit le calendrier de CICIDS2017 :
+        les attaques DoS ont eu lieu le mercredi 5 juillet, DDoS et PortScan le vendredi 7.
+  \item Le topic \textbf{\code{intrusion-alerts}} contient 739 messages (291, 200 et 248
+        selon la partition), mais seulement 189 identifiants distincts, comme dans HDFS. Les
+        152 messages en plus sont donc des alertes publiées une seconde fois : le Job 5 a
+        été arrêté et relancé plusieurs fois pendant les essais, et la publication dans
+        Kafka est at-least-once. HDFS, lui, garde exactement une ligne par alerte.
+\end{itemize}
+
+\begin{console}
+{"event_id":"9bb4ed8f...","timestamp":"2017-07-07T16:16:00.000Z","source_ip":"172.16.0.1",
+ "destination_ip":"192.168.10.50","protocol":6,"type_intrusion":"DDoS","confiance":1.0,
+ "recu_a":"2026-12-26T17:59:43.606Z"}
+\end{console}
+
+\capture[0.92]{D/kafka_consumer_alertes}{Alertes publiées par le Job 5, lues avec \code{kafka-console-consumer}}
+\capture[0.92]{D/hdfs_alertes_dossiers}{Dossier \fpath{/user/ids/alerts} dans l'interface HDFS : un dossier par date, plus \fpath{\_spark\_metadata}}
+\capture[0.92]{D/hdfs_alertes_fichiers}{Fichiers Parquet d'une date (réplication 1, un seul DataNode)}
+
+\subsection{Temps de traitement des micro-batchs}\label{sec:job5-perf}
+
+L'onglet Structured Streaming de l'interface Spark mesure chaque micro-batch. Sur une
+exécution de 9~min~54~s avec un producteur à 300~ms (environ 3,3 événements par
+seconde), le Job 5 a traité 62 micro-batchs. Le premier a rattrapé l'historique du
+topic (environ 2\,000 événements) en 5,5~s. Ensuite, chaque micro-batch dure entre 1
+et 1,5~s, nettement moins que le trigger de 5~s : le système n'accumule pas de
+retard. La durée du trigger reste un paramètre expérimental : un trigger plus court
+réduit le délai avant l'alerte, mais multiplie les petits fichiers dans HDFS.
+
+\capture[0.92]{D/spark_ui_job5_streaming}{Débit d'entrée, débit de traitement et durée des micro-batchs du Job 5}
+
+% ----------------------------------------------------------------------
+\section{Job 6 : agrégations temporelles et supervision}
+\membre{Ayman BOUATTANE (membre D) --- \code{Job6Supervision.scala}}
+
+Le Job 6 relit \code{network-events}, applique la même classification que le Job 5
+(il réutilise ses fonctions \code{fromKafka} et \code{detection}), puis lance
+\textbf{7 requêtes} vers le récepteur \code{memory}. Chaque résultat devient une
+table interrogeable par son \code{queryName}. Toutes les 20 secondes, le programme
+interroge ces tables avec \code{spark.sql} et affiche le tableau de bord.
+
+\begin{scala}
+// Récepteur memory : le résultat est une table interrogeable avec spark.sql par son queryName
+def toMemorySink(df: DataFrame, name: String, mode: String): StreamingQuery = {
+  val SQ = df.writeStream.outputMode(mode).format("memory").queryName(name)
+    .trigger(Trigger.ProcessingTime(TRIGGER))
+    .start()
+  return SQ
+}
+
+// 1. Suspects par fenêtre fixe de 10 secondes, avec watermark (mode append)
+val suspects10sDF = suspectsDF.withWatermark("recu_a", "10 seconds")
+  .groupBy(window('recu_a, "10 seconds")).agg(count("event_id").alias("suspects"))
+toMemorySink(suspects10sDF, "suspects_10s", "append")
+
+// 2. Évolution des alertes : fenêtre glissante de 30 s avancée toutes les 10 s
+val evolutionDF = suspectsDF.groupBy(window('recu_a, "30 seconds", "10 seconds"))
+  .agg(count("event_id").alias("alertes"))
+toMemorySink(evolutionDF, "evolution_alertes", "complete")
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Les 7 analyses de supervision du Job 6}\label{tab:job6}
+\small
+\begin{tabularx}{\linewidth}{cL{3.6cm}XL{1.5cm}}
+\toprule
+\textbf{\#} & \textbf{Analyse demandée} & \textbf{Opération Spark} & \textbf{Mode} \\
+\midrule
+1 & Suspects par fenêtre de 10~s & \code{withWatermark("recu\_a", "10 seconds")} et \code{window(recu\_a, "10 seconds")} (fenêtre fixe) & append \\
+2 & Évolution des alertes & \code{window(recu\_a, "30 seconds", "10 seconds")} (fenêtre glissante) & complete \\
+3 & Alertes par catégorie prédite & \code{groupBy("predicted\_label")} sur les suspects & complete \\
+4 & Suspects par adresse IP source & \code{groupBy("source\_ip")} sur les suspects & complete \\
+5 & Normaux et suspects & \code{groupBy(window(recu\_a, "10 seconds"), statut)} & complete \\
+6 & Total des événements analysés & \code{groupBy().count()} (agrégation globale) & complete \\
+7 & Répartition des intrusions & \code{groupBy(statut, predicted\_label)} et pourcentage en SQL & complete \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Choix du temps de référence.} Les fenêtres utilisent \code{recu\_a},
+l'instant de publication dans Kafka. Le timestamp d'origine (2017) ne convient pas :
+le producteur mélange les événements, qui arrivent donc dans le désordre sur
+plusieurs jours, et un watermark sur cette colonne rejetterait la plupart d'entre eux
+comme « en retard ».
+
+\paragraph{Watermark et modes de sortie.} La requête 1 est en mode \emph{append} : une
+fenêtre n'est écrite qu'une fois fermée, c'est-à-dire quand le watermark (le plus
+grand \code{recu\_a} reçu moins 10 secondes) dépasse sa fin. Les fenêtres les plus
+récentes n'apparaissent donc qu'à l'arrivée de nouveaux événements. Le watermark
+permet aussi à Spark d'oublier l'état des fenêtres fermées. Les autres requêtes, en
+mode \emph{complete}, réécrivent toute leur table à chaque micro-batch.
+
+\paragraph{Pas de checkpoint pour le récepteur memory.} Le récepteur \code{memory}
+garde ses résultats en mémoire, et Spark refuse de reprendre une telle requête depuis
+un checkpoint. À chaque lancement, le Job 6 recalcule donc son tableau de bord depuis
+le début du topic. La persistance durable est assurée par le Job 5.
+
+\capture[0.92]{D/spark_ui_job6_requetes}{Les 7 requêtes de supervision du Job 6, actives dans l'interface Spark}
+
+\subsection{Résultats du tableau de bord}
+
+Le dernier tableau de bord porte sur les 3\,100 messages du topic
+(\autoref{tab:repartition}).
+
+\begin{table}[H]\centering
+\caption{Répartition du trafic analysé par le Job 6 (analyses 3, 6 et 7)}\label{tab:repartition}
+\begin{tabular}{llrr}
+\toprule
+\textbf{Statut} & \textbf{Catégorie prédite} & \textbf{Événements} & \textbf{\%} \\
+\midrule
+normal & BENIGN & 2\,513 & 81,06 \\
+suspect & DoS Hulk & 238 & 7,68 \\
+suspect & DDoS & 172 & 5,55 \\
+suspect & PortScan & 132 & 4,26 \\
+suspect & DoS GoldenEye & 24 & 0,77 \\
+suspect & DoS Slowhttptest & 9 & 0,29 \\
+suspect & FTP-Patator & 5 & 0,16 \\
+suspect & DoS slowloris & 5 & 0,16 \\
+suspect & SSH-Patator & 2 & 0,06 \\
+\midrule
+& \textbf{Total analysé} & \textbf{3\,100} & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Part des suspects.} 18,94\,\% des messages sont suspects (587 sur
+        3\,100), une proportion proche de la part d'attaques dans le jeu de test
+        (environ 17\,\%).
+  \item \textbf{Suspects par IP source.} 172.16.0.1 concentre 583 alertes et
+        192.168.10.16 en a 4. Dans CICIDS2017, 172.16.0.1 est l'adresse par laquelle
+        passent les attaques venant de l'extérieur (pare-feu avec NAT) : ce résultat
+        est attendu.
+  \item \textbf{Normaux et suspects par fenêtre de 10~s.} Avec un intervalle de 100~ms,
+        une fenêtre pleine contient environ 100 messages, dont 15 à 25 suspects (par
+        exemple 79 normaux et 21 suspects pour la fenêtre de 18:18:20).
+  \item \textbf{Évolution des alertes.} La fenêtre glissante de 30~s montre une
+        « vague » à chaque exécution du producteur, avec un maximum de 59 alertes sur la
+        fenêtre [18:18:40 ; 18:19:10[.
+\end{itemize}
+
+\begin{console}
+=== 1. Suspects par fenetre de 10 s (tumbling + watermark, fenetres fermees) ===
++-------------------+-------------------+--------+
+|debut              |fin                |suspects|
++-------------------+-------------------+--------+
+|2026-12-26 18:18:10|2026-12-26 18:18:20|9       |
+|2026-12-26 18:18:20|2026-12-26 18:18:30|21      |
+|2026-12-26 18:18:30|2026-12-26 18:18:40|14      |
+|2026-12-26 18:18:40|2026-12-26 18:18:50|19      |
+|2026-12-26 18:18:50|2026-12-26 18:19:00|18      |
+|2026-12-26 18:19:00|2026-12-26 18:19:10|22      |
+...
+=== 4. Suspects par adresse IP source (top 10) ===
++-------------+--------+
+|source_ip    |suspects|
++-------------+--------+
+|172.16.0.1   |583     |
+|192.168.10.16|4       |
++-------------+--------+
+\end{console}
+
+\remarque[Messages et événements distincts]{Les 3\,100 messages ne correspondent qu'à
+1\,000 événements distincts. Le producteur a été lancé plusieurs fois, et comme il
+mélange les événements avec une graine fixe (\code{rand(42)}), chaque exécution
+republie les mêmes premiers événements. Le Job 6 compte donc des messages reçus, ce
+qui correspond au fonctionnement d'un IDS réel, où un même flux rejoué serait analysé
+à nouveau. Les proportions du tableau restent valables, car chaque événement est
+classé de la même façon à chaque passage.}
+
+% ----------------------------------------------------------------------
+\section{Partitions des topics et parallélisme}
+\membre{Ayman BOUATTANE (membre D)}
+
+Les deux topics ont 3 partitions. La source Kafka de Spark crée une tâche par
+partition à chaque micro-batch : les 3 tâches de lecture et de prédiction tournent
+donc en parallèle sur les cœurs disponibles. La \autoref{fig:taches} le montre :
+l'étape de lecture d'un micro-batch compte 3 tâches, une par partition (4, 4 et 5
+événements), exécutées en même temps. Avec une seule partition, toute la lecture
+passerait par une seule tâche.
+
+La clé \code{event\_id} répartit les messages de façon équilibrée : 1\,027, 1\,006 et
+1\,067 messages par partition pour \code{network-events}. Trois partitions (et
+\code{spark.sql.shuffle.partitions = 3}) suffisent pour le débit d'une machine locale.
+Davantage de partitions augmenterait le parallélisme possible, mais aussi le nombre
+de petits fichiers écrits dans HDFS et le coût de planification de chaque micro-batch.
+
+\capture[0.8]{D/kafka_topic_partitions}{Description du topic \code{intrusion-alerts} : 3 partitions, réplication 1}
+\capture[0.92]{D/spark_ui_job5_taches}{Étape de lecture d'un micro-batch du Job 5 : 3 tâches, une par partition Kafka\label{fig:taches}}

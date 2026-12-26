@@ -1,0 +1,326 @@
+% ======================================================================
+%  Chapitre 2 — Estimation du prix d'une location Airbnb
+% ======================================================================
+\chapter{Estimation du prix d'une location Airbnb}\label{chap:airbnb}
+
+L'objectif est d'aider un propriétaire à fixer le prix de son logement en estimant
+ce prix à partir des caractéristiques de l'annonce. Le fichier
+\fpath{airbnb-data.csv} contient 4\,804 annonces de San Francisco et 16 colonnes :
+identifiants, quartier, coordonnées, type de logement, prix, nombre minimal de
+nuits, avis et disponibilité. La cible, \code{price}, est une valeur continue : il
+s'agit donc d'un problème de \textbf{régression supervisée}.
+
+Le travail suit les neuf questions du sujet, partagées entre les quatre membres.
+Chaque membre fournit une fonction réutilisée par le suivant
+(\autoref{fig:airbnb-chaine}).
+
+\begin{figure}[H]\centering
+\renewcommand{\code}[1]{\texttt{\begingroup\let\_\codeus #1\endgroup}}
+\begin{tikzpicture}[node distance=0.55cm,
+  box/.style={draw=uemfnavy, fill=lessonbg, rounded corners=2pt, align=center,
+              font=\small, minimum height=1.25cm, text width=3.4cm},
+  arr/.style={-{Stealth[length=2.2mm]}, uemfteal, thick}]
+\node[box] (a) {\textbf{A} --- Q1--Q2\\exploration,\\préparation};
+\node[box, right=of a] (b) {\textbf{B} --- Q3--Q4\\\code{preparerDonnees}\\\code{construirePipeline}};
+\node[box, right=of b] (c) {\textbf{C} --- Q5--Q6\\\code{decouper}\\(80/20, validation)};
+\node[box, right=of c] (d) {\textbf{D} --- Q7--Q9\\grille, validation\\croisée, prédictions};
+\draw[arr] (a) -- (b); \draw[arr] (b) -- (c); \draw[arr] (c) -- (d);
+\end{tikzpicture}
+\caption{Enchaînement des parties du projet Airbnb}\label{fig:airbnb-chaine}
+\end{figure}
+
+% ----------------------------------------------------------------------
+\section{Exploration et préparation des données (Q1--Q2)}
+\membre{Imane MALIKI (membre A) --- \code{AirbnbA.scala}}
+
+\paragraph{Lecture.} Le CSV est lu avec les options \code{header},
+\code{multiLine} et \code{escape} : certains titres d'annonce s'étalent sur
+plusieurs lignes et contiennent des guillemets, ce qui décalerait les colonnes avec
+une lecture simple.
+
+\paragraph{Exploration.} L'analyse porte sur les valeurs manquantes, les
+statistiques des colonnes numériques, les quantiles du prix, le prix par type de
+logement et par quartier, les corrélations avec le prix et les doublons. Les
+principaux constats sont les suivants :
+\begin{itemize}
+  \item Seule \code{reviews\_per\_month} a des valeurs manquantes parmi les colonnes
+        numériques (423 valeurs manquantes sur 4\,804) : 407 de ces annonces n'ont encore
+        reçu aucun avis.
+  \item Le prix médian est de 150~\$, le 1\textsuperscript{er} quartile de 100~\$, le
+        3\textsuperscript{e} de 250~\$ et le 99\textsuperscript{e} centile de 995~\$.
+        Le maximum atteint 10\,000~\$ : la distribution est très asymétrique, et la moyenne
+        (222~\$) est tirée vers le haut.
+  \item Le maximum de \code{minimum\_nights} vaut $10^8$, une valeur aberrante qui fausse
+        sa moyenne (20\,824 nuits).
+  \item Le type de logement sépare nettement les prix : 210~\$ de prix médian pour un
+        logement entier, 100~\$ pour une chambre privée et 38~\$ pour une chambre partagée.
+  \item Les corrélations linéaires avec le prix sont toutes faibles (entre $-0{,}11$ et
+        $+0{,}05$), et aucune ligne n'est en double. Le fichier compte 36 quartiers.
+\end{itemize}
+
+\begin{console}
+=== 3. Prix : 25 %, mediane, 75 %, 99 % ===
+100.0, 150.0, 250.0, 995.0
+=== 4. Prix par type de logement ===          === 9. Prix median par type de logement ===
++---------------+--------+----------+         +---------------+-----------+
+|      room_type|annonces|prix_moyen|         |      room_type|prix_median|
++---------------+--------+----------+         +---------------+-----------+
+|Entire home/apt|    2763|    289.24|         |Entire home/apt|      210.0|
+|   Private room|    1946|    134.98|         |   Private room|      100.0|
+|    Shared room|      95|     69.93|         |    Shared room|       38.0|
++---------------+--------+----------+         +---------------+-----------+
+\end{console}
+
+\paragraph{Préparation (Q2).} Les transformations demandées sont appliquées dans
+l'ordre du sujet : concaténation \code{host\_id\_id} sous le nom \code{id},
+conversion de \code{number\_of\_reviews} en entier et de \code{reviews\_per\_month}
+et \code{price} en réels, suppression de \code{host\_id} et
+\code{neighbourhood\_group}, et suppression des lignes sans quartier ou sans type de
+logement. Un filtre supplémentaire retire les prix nuls et les séjours minimaux de
+plus de 365 nuits. Le jeu passe de 4\,804 à \textbf{4\,789 annonces}.
+
+\begin{scala}
+.withColumn("id", concat_ws("_", col("host_id"), col("id")))
+.withColumn("number_of_reviews", col("number_of_reviews").cast("int"))
+.withColumn("reviews_per_month", col("reviews_per_month").cast("double"))
+.withColumn("price", col("price").cast("double"))
+.drop("host_id", "neighbourhood_group")
+.na.drop(Seq("neighbourhood", "room_type"))
+.filter(col("price") > 0 && col("minimum_nights") <= 365)   // ajout proposé
+\end{scala}
+
+% ----------------------------------------------------------------------
+\section{Choix de l'algorithme et pipeline MLlib (Q3--Q4)}
+\membre{Jade-Dine Atanda ALABI (membre B) --- \code{AirbnbB.scala}}
+
+\paragraph{Algorithme.} Le modèle retenu est une \textbf{forêt aléatoire de
+régression}, la classe \code{RandomForestRegressor} de MLlib. Le prix dépend de façon non linéaire de
+la localisation, du type de logement et de la disponibilité, comme le montrent les
+corrélations linéaires très faibles. Une forêt gère ces non-linéarités sans
+normalisation des variables, et la moyenne de nombreux arbres réduit la variance par
+rapport à un arbre seul.
+
+\paragraph{Fonctions réutilisables.} Le nettoyage de la Q2 est repris dans la
+fonction \code{preparerDonnees(spark)}, que les membres C et D appellent pour
+travailler exactement sur les mêmes 4\,789 annonces. La fonction
+\code{construirePipeline()} enchaîne les cinq étapes demandées par le sujet :
+
+\begin{table}[H]\centering
+\caption{Étapes du pipeline Airbnb}\label{tab:pipeline-airbnb}
+\begin{tabularx}{\linewidth}{L{4.2cm}X}
+\toprule
+\textbf{Étape} & \textbf{Rôle} \\
+\midrule
+\code{StringIndexer} & Convertit \code{neighbourhood} et \code{room\_type} en index (\code{handleInvalid = "keep"} pour un quartier vu seulement au test) \\
+\code{Imputer} (moyenne) & Remplace les valeurs manquantes des 7 variables numériques par la moyenne de la colonne (\code{reviews\_per\_month} surtout) \\
+\code{OneHotEncoder} & Encode les colonnes indexées en vecteurs binaires \\
+\code{VectorAssembler} & Réunit les variables dans le vecteur \code{features} (46 dimensions) \\
+\code{RandomForestRegressor} & Modèle final : \code{labelCol = "price"}, graine 42 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{scala}
+new Pipeline().setStages(Array(indexer, imputer, encoder, assembler, rf))
+\end{scala}
+
+Une exécution de contrôle ajuste le pipeline sur toutes les annonces et vérifie que
+chaque ligne reçoit un vecteur \code{features} de taille 46 et une prédiction.
+Cette vérification n'est pas une évaluation : l'évaluation est faite aux questions 7
+à 9.
+
+% ----------------------------------------------------------------------
+\section{Découpage des données (Q5--Q6)}
+\membre{Hanae TALEBI (membre C) --- \code{AirbnbC.scala}}
+
+La fonction \code{decouper} sépare les données en 80\,\% d'entraînement et 20\,\% de
+test, puis redivise l'entraînement en 80\,\% d'apprentissage et 20\,\% de validation.
+La validation est prise dans l'entraînement et jamais dans le test, qui reste intact
+jusqu'à l'évaluation finale. La graine 42 rend le découpage reproductible : les
+membres C et D obtiennent exactement les mêmes ensembles.
+
+\begin{scala}
+def decouper(donnees: DataFrame): (DataFrame, DataFrame, DataFrame, DataFrame) = {
+  // Q5 : 80 % entraînement, 20 % test
+  val Array(train, test) = donnees.randomSplit(Array(0.8, 0.2), 42)
+  // Q6 : la validation est prise dans l'entraînement, jamais dans le test
+  val Array(apprentissage, validation) = train.randomSplit(Array(0.8, 0.2), 42)
+  (train, test, apprentissage, validation)
+}
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Taille des ensembles obtenus}\label{tab:split}
+\begin{tabular}{lr}
+\toprule
+\textbf{Ensemble} & \textbf{Annonces} \\
+\midrule
+Total & 4\,789 \\
+Entraînement (80\,\%) & 3\,872 \\
+\quad dont apprentissage & 3\,153 \\
+\quad dont validation & 719 \\
+Test (20\,\%) & 917 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ----------------------------------------------------------------------
+\section{Grille de paramètres, validation croisée et prédictions (Q7--Q9)}
+\membre{Ayman BOUATTANE (membre D) --- \code{AirbnbD.scala}}
+
+La fonction \code{cross\_validation} réutilise le nettoyage et le pipeline du membre
+B et le découpage du membre C. La forêt aléatoire est la dernière étape du pipeline ;
+on la récupère pour construire la grille sur ses paramètres.
+
+\subsection{Q7 --- Grille de paramètres}
+
+La grille porte sur trois hyperparamètres de la forêt. Elle reste volontairement
+petite (2 × 2 × 2 = \textbf{8 combinaisons}) pour un temps de calcul raisonnable en
+local.
+
+\begin{scala}
+val pipeline = AirbnbB.construirePipeline()
+val RF_regressor = pipeline.getStages.last.asInstanceOf[RandomForestRegressor]
+
+// Q7 : grille de paramètres (petite : 2 x 2 x 2 = 8 combinaisons)
+val paramGrid = new ParamGridBuilder()
+  .addGrid(RF_regressor.numTrees, Array(20, 50))
+  .addGrid(RF_regressor.maxDepth, Array(5, 10))
+  .addGrid(RF_regressor.minInstancesPerNode, Array(1, 5)).build()
+\end{scala}
+
+Le nombre d'arbres (\code{numTrees}) réduit la variance, la profondeur
+(\code{maxDepth}) règle la complexité de chaque arbre, et \code{minInstancesPerNode}
+impose une taille minimale aux feuilles. Ce dernier paramètre limite
+l'apprentissage « par cœur » des quelques prix extrêmes. Nous l'avons préféré à
+\code{maxBins}, qui n'a presque pas d'effet ici, car les variables catégorielles sont
+déjà encodées en one-hot.
+
+\subsection{Q8 --- Validation croisée avec la RMSE}
+
+Le \code{CrossValidator} (3 plis, graine 42) évalue les 8 combinaisons avec un
+\code{RegressionEvaluator} dont la métrique est la RMSE. Il est ajusté sur les
+\textbf{données d'apprentissage} seulement : la validation et le test ne sont jamais
+vus pendant la recherche des paramètres. Au total, 3 × 8 = 24 forêts sont
+entraînées, puis la meilleure combinaison est réentraînée sur tout l'apprentissage.
+
+\begin{scala}
+val evaluator = new RegressionEvaluator().setLabelCol("price")
+  .setPredictionCol("prediction").setMetricName("rmse")
+val crossvalid = new CrossValidator().setEstimator(pipeline)
+  .setEstimatorParamMaps(paramGrid).setEvaluator(evaluator).setNumFolds(3).setSeed(42)
+
+// Apprentissage de l'algorithme avec les données d'apprentissage : la validation et le test
+// ne sont jamais vus pendant la validation croisée
+val model = crossvalid.fit(apprentissage)
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{RMSE moyenne sur les 3 plis pour chaque combinaison}\label{tab:cv}
+\begin{tabular}{cccc}
+\toprule
+\textbf{numTrees} & \textbf{maxDepth} & \textbf{minInstancesPerNode} & \textbf{RMSE moyenne} \\
+\midrule
+\textbf{50} & \textbf{10} & \textbf{5} & \textbf{421,00} \\
+50 & 5 & 5 & 423,42 \\
+20 & 10 & 5 & 424,08 \\
+20 & 5 & 5 & 425,35 \\
+50 & 5 & 1 & 430,78 \\
+50 & 10 & 1 & 432,95 \\
+20 & 5 & 1 & 434,46 \\
+20 & 10 & 1 & 438,82 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le meilleur modèle utilise 50 arbres de profondeur 10, avec au moins 5 annonces par
+feuille. Le paramètre le plus influent est \code{minInstancesPerNode} : les quatre
+meilleures combinaisons ont toutes des feuilles d'au moins 5 annonces. Avec des
+feuilles d'une seule annonce, la profondeur 10 devient même moins bonne que la
+profondeur 5 pour 50 arbres, signe de sur-apprentissage.
+
+\begin{table}[H]\centering
+\caption{Évaluation du meilleur modèle}\label{tab:eval-airbnb}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Jeu} & \textbf{RMSE} & \textbf{MAE} & \textbf{R\textsuperscript{2}} \\
+\midrule
+Validation (719 annonces) & 214,69 & -- & -- \\
+Test (917 annonces) & 175,32 & 94,03 & 0,193 \\
+Référence : toujours prédire le prix moyen (227,21~\$) & 195,45 & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\remarque[Pourquoi les trois RMSE sont-elles si différentes ?]{La RMSE élève les
+erreurs au carré : quelques prix extrêmes suffisent à la faire monter. Or ces prix
+ne sont pas répartis de la même façon dans les trois ensembles. Les cinq annonces à
+5\,000~\$ ou plus (jusqu'à 10\,000~\$) sont toutes dans l'apprentissage, donc dans les
+plis de la validation croisée (RMSE de 421). La validation contient une annonce à
+4\,000~\$ (RMSE de 215), et le prix le plus élevé du test est de 2\,000~\$ (RMSE de 175).
+Les RMSE ne sont donc comparables qu'à l'intérieur d'un même ensemble. Le classement
+des combinaisons reste valable, car toutes sont évaluées sur les mêmes plis.}
+
+\subsection{Q9 --- Prédictions du meilleur modèle}
+
+\begin{scala}
+predictions.select('id, 'neighbourhood, 'room_type, 'price,
+    round('prediction, 2).alias("prediction"), round('prediction - 'price, 2).alias("erreur"))
+  .show(20, false)
+\end{scala}
+
+\begin{console}
++------------------+---------------------+---------------+-----+----------+-------+
+|id                |neighbourhood        |room_type      |price|prediction|erreur |
++------------------+---------------------+---------------+-----+----------+-------+
+|100238132_22207774|Downtown/Civic Center|Private room   |229.0|244.37    |15.37  |
+|10024887_2277754  |Mission              |Private room   |90.0 |127.71    |37.71  |
+|100390518_22528452|Downtown/Civic Center|Private room   |75.0 |146.24    |71.24  |
+|100586872_16376353|Outer Sunset         |Private room   |82.0 |91.54     |9.54   |
+|100800_1728497    |Western Addition     |Entire home/apt|750.0|453.95    |-296.05|
+|1011441_18893442  |Western Addition     |Entire home/apt|300.0|383.7     |83.7   |
+|10135_2188976     |Mission              |Private room   |101.0|97.56     |-3.44  |
+|10162964_4616040  |Mission              |Entire home/apt|149.0|192.55    |43.55  |
+|10226011_12679234 |Parkside             |Entire home/apt|179.0|236.99    |57.99  |
+|10234050_21280829 |South of Market      |Entire home/apt|264.0|241.33    |-22.67 |
++------------------+---------------------+---------------+-----+----------+-------+
+only showing top 10 rows
+\end{console}
+
+\begin{table}[H]\centering
+\caption{Prix moyen réel et prédit par type de logement (jeu de test)}\label{tab:type}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Type de logement} & \textbf{Annonces} & \textbf{Prix moyen réel} & \textbf{Prix moyen prédit} \\
+\midrule
+Entire home/apt & 550 & 281,07 & 292,03 \\
+Private room & 351 & 123,55 & 134,43 \\
+Shared room & 16 & 51,38 & 84,39 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les variables les plus importantes de la forêt sont le nombre d'annonces de l'hôte
+(\code{calculated\_host\_listings\_count}, 0,130), la longitude (0,108), le nombre
+d'avis par mois (0,107) et au total (0,105), la latitude (0,098) et la disponibilité
+(0,090), puis le type « Entire home/apt » (0,075).
+
+\paragraph{Interprétation.} Le modèle fait mieux que la référence sur le test (RMSE
+de 175,3 contre 195,4) et retrouve la hiérarchie des prix selon le type de logement.
+Les prix courants (chambres privées, logements entre 100 et 300~\$) sont estimés à
+quelques dizaines de dollars près. En revanche, les logements chers sont sous-estimés
+(750~\$ prédits 454~\$) et les chambres partagées, peu nombreuses (16 annonces), sont
+surestimées. Le R\textsuperscript{2} de 0,19 montre que les variables du fichier
+(localisation, type, disponibilité, avis) n'expliquent qu'une partie du prix : la
+surface, le nombre de chambres ou les équipements, absents du jeu de données,
+compteraient beaucoup.
+
+\paragraph{Pistes d'amélioration.}
+\begin{itemize}
+  \item Retirer les prix aberrants au nettoyage (par exemple garder
+        \code{price <= 1000}, proche du 99\textsuperscript{e} centile) réduirait fortement
+        la RMSE et l'écart entre les trois ensembles.
+  \item Prédire \code{log(price)} plutôt que \code{price} limiterait l'effet des prix extrêmes.
+  \item Avec plus de temps de calcul, la grille pourrait inclure davantage d'arbres et
+        \code{subsamplingRate}.
+\end{itemize}

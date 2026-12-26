@@ -1,0 +1,76 @@
+% ======================================================================
+%  Conclusion générale
+% ======================================================================
+\chapter*{Conclusion générale}
+\addcontentsline{toc}{chapter}{Conclusion générale}
+\markboth{Conclusion générale}{Conclusion générale}
+
+Les trois projets du sujet ont été réalisés de bout en bout, et toutes les questions
+ont reçu une réponse exécutée sur les données réelles.
+
+\begin{itemize}
+  \item \textbf{Tennis.} La représentation « vainqueur $\rightarrow$ perdant » rend les
+        questions simples : les degrés donnent les victoires et les défaites, les
+        composantes connexes retrouvent les groupes de la finale ATP 2020, et PageRank sur
+        le graphe inversé classe les joueurs en tenant compte de la valeur de leurs
+        adversaires. Ce second classement est plus proche du classement ATP officiel que
+        le simple nombre de victoires.
+  \item \textbf{Airbnb.} La forêt aléatoire choisie par validation croisée (50 arbres,
+        profondeur 10, au moins 5 annonces par feuille) fait mieux qu'une prédiction
+        constante (RMSE de 175,3 contre 195,4 sur le test), mais n'explique qu'environ un
+        cinquième de la variance du prix. Les variables disponibles ne décrivent pas le
+        logement lui-même (surface, nombre de chambres).
+  \item \textbf{Détection d'intrusions.} La forêt aléatoire pondérée obtient une accuracy
+        de 0,99 et un taux de faux positifs de 0,8\,\% sur le test. La chaîne streaming
+        fonctionne de bout en bout : les événements publiés dans Kafka sont classés, les
+        alertes sont publiées dans \code{intrusion-alerts} et conservées dans HDFS par date,
+        avec un checkpoint durable, et sept agrégations supervisent le trafic. Chaque
+        micro-batch est traité en 1 à 1,5~s, bien en dessous du trigger de 5~s.
+\end{itemize}
+
+\section*{Difficultés rencontrées}
+
+\begin{table}[H]\centering
+\caption{Principales difficultés et solutions}\label{tab:difficultes}
+\small
+\begin{tabularx}{\linewidth}{L{3.7cm}L{4.4cm}X}
+\toprule
+\textbf{Problème} & \textbf{Cause} & \textbf{Solution} \\
+\midrule
+Matchs manquants dans le graphe ATP (C) & 336 joueurs absents de \fpath{player\_overviews.csv} & Ajout de sommets « Inconnu » avec une jointure \code{left\_anti} \\
+Qualifiés des qualifications dans le top 10 (D) & Le fichier contient aussi les tours de qualification & Filtre sur le tableau principal (\code{round not like '\%Qualifying\%'}) \\
+Modèle incomplet sur GitHub (A, C) & Le \fpath{.gitignore} excluait tous les dossiers \fpath{data} du modèle & \fpath{.gitignore} corrigé (\fpath{/data/}) et \fpath{.gitattributes} pour le modèle \\
+Job 1 en manque de mémoire (C) & 3,1 millions de lignes sur un poste limité & Réutilisation du jeu \fpath{sortie/test} produit par A \\
+Archive de test trop lourde (C) & 114,5 Mo, au-delà de la limite de GitHub & Partage par un lien (\fpath{sortie.txt}) \\
+Écritures HDFS sous-répliquées (D) & Réplication par défaut de 3 avec un seul DataNode & \code{spark.hadoop.dfs.replication = 1} \\
+Reprise impossible du Job 6 (D) & Le récepteur \code{memory} refuse les checkpoints & Requêtes \code{memory} sans checkpoint ; persistance assurée par le Job 5 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Limites et perspectives}
+
+\begin{itemize}
+  \item \textbf{Classes rares.} Bot, les attaques web (Brute Force, XSS, injection SQL)
+        et Infiltration restent mal détectées. Un rééquilibrage plus fort pour ces classes
+        ou des variables plus proches du contenu des requêtes seraient nécessaires.
+  \item \textbf{Découpage aléatoire.} Les flux de CICIDS2017 sont séparés au hasard et non
+        dans le temps, ce qui peut rendre les scores optimistes : des flux très proches
+        d'une même attaque se retrouvent à la fois dans l'entraînement et dans le test.
+  \item \textbf{Échantillon d'entraînement.} Le modèle de détection a été entraîné sur
+        5\,\% des données d'entraînement ; un entraînement complet demanderait une machine
+        plus puissante ou un cluster.
+  \item \textbf{Prix Airbnb.} Retirer les prix aberrants ou prédire \code{log(price)}
+        réduirait l'effet des annonces extrêmes sur la RMSE.
+  \item \textbf{Streaming.} Une comparaison systématique de plusieurs durées de trigger
+        (1, 5 et 10~s) reste à faire. Le trigger de 5~s crée beaucoup de petits fichiers
+        dans HDFS, qu'un compactage périodique regrouperait. Enfin, les sept requêtes du
+        Job 6 relisent chacune le topic et refont la prédiction : en production, le Job 6
+        lirait plutôt un topic d'événements déjà classés.
+\end{itemize}
+
+Ce projet nous a fait utiliser les principales bibliothèques de Spark sur des données
+réelles et dans une chaîne complète, de l'exploration jusqu'au traitement en temps
+réel. Il nous a aussi appris à travailler à quatre sur un même dépôt : livrer des
+fonctions réutilisables, suivre les dépendances entre les parties et fusionner le
+travail de chacun.

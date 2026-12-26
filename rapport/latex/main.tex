@@ -1,0 +1,48 @@
+% ======================================================================
+%  Projet final Apache Spark — rapport technique du groupe
+%  Université Euromed de Fès — EIDIA — Module Méga données II
+%  Compilation :  latexmk -pdf main.tex
+% ======================================================================
+\documentclass[12pt,a4paper,oneside]{report}
+\input{preamble}
+
+\begin{document}
+
+% ---------------- Page de garde ----------------
+\hypersetup{pageanchor=false}
+\input{titlepage}
+\hypersetup{pageanchor=true}
+
+% ---------------- Pages liminaires ----------------
+\pagestyle{plain}
+\pagenumbering{roman}
+
+\input{frontmatter/remerciements}
+\input{frontmatter/resume}
+
+\cleardoublepage
+\pagestyle{body}
+\setcounter{tocdepth}{1}
+{\hypersetup{linkcolor=uemfnavy}\tableofcontents}
+\cleardoublepage
+\listoffigures
+\cleardoublepage
+\listoftables
+\cleardoublepage
+
+\input{frontmatter/acronymes}
+
+% ---------------- Corps du rapport ----------------
+\cleardoublepage
+\pagenumbering{arabic}
+
+\input{chapters/00_introduction}
+\input{chapters/01_tennis}
+\input{chapters/02_airbnb}
+\input{chapters/03_ids}
+\input{chapters/04_conclusion}
+
+\appendix
+\input{chapters/annexes}
+
+\end{document}

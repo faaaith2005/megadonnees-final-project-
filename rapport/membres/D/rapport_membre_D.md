@@ -1,6 +1,6 @@
 # Membre D — Tennis I.2 (Q4 à Q8), Airbnb (Q7 à Q9), Jobs 5 et 6
 
-> Code : `src/main/scala/TennisD.scala` et `src/main/scala/AirbnbD.scala` (branche `membre-d`).
+> Code : `src/main/scala/TennisD.scala` et `src/main/scala/AirbnbD.scala`.
 > Exécution : `mvn -q exec:exec -Dmain.class=TennisD` (resp. `AirbnbD`), données dans `datasource/`.
 > Chaque exécution affiche ses résultats dans la console (le dossier `sortie/` n'est pas versionné).
 
@@ -155,39 +155,38 @@ taille des feuilles réduit en revanche le sur-apprentissage sur les prix extrê
 
 ### Q8 — Validation croisée avec la RMSE
 
-`CrossValidator` (3 plis, graine 42) entraîne les 8 combinaisons sur les données d'entraînement
-(3 × 8 = 24 forêts, environ 50 s en local) et les compare avec un `RegressionEvaluator` (métrique
-`rmse`). Le jeu de test n'est jamais utilisé pendant cette étape.
+`CrossValidator` (3 plis, graine 42) entraîne les 8 combinaisons sur les **données d'apprentissage**
+(3 × 8 = 24 forêts) et les compare avec un `RegressionEvaluator` (métrique `rmse`). La validation et le
+test ne sont jamais vus pendant cette étape.
 
 | numTrees | maxDepth | minInstancesPerNode | RMSE moyenne (3 plis) |
 |---|---|---|---|
-| **50** | **10** | **5** | **375,85** |
-| 50 | 5 | 5 | 378,58 |
-| 50 | 5 | 1 | 381,78 |
-| 50 | 10 | 1 | 382,20 |
-| 20 | 10 | 5 | 383,36 |
-| 20 | 5 | 5 | 385,32 |
-| 20 | 5 | 1 | 389,07 |
-| 20 | 10 | 1 | 391,78 |
+| **50** | **10** | **5** | **421,00** |
+| 50 | 5 | 5 | 423,42 |
+| 20 | 10 | 5 | 424,08 |
+| 20 | 5 | 5 | 425,35 |
+| 50 | 5 | 1 | 430,78 |
+| 50 | 10 | 1 | 432,95 |
+| 20 | 5 | 1 | 434,46 |
+| 20 | 10 | 1 | 438,82 |
 
-Le meilleur modèle utilise le plus d'arbres et des feuilles d'au moins 5 annonces : plus d'arbres
-réduit la variance, et `minInstancesPerNode = 5` empêche les arbres profonds d'apprendre les quelques
+Le meilleur modèle utilise le plus d'arbres et des feuilles d'au moins 5 annonces : les quatre meilleures
+combinaisons ont toutes `minInstancesPerNode = 5`, qui empêche les arbres profonds d'apprendre les quelques
 prix aberrants par cœur (avec `minInstancesPerNode = 1`, la profondeur 10 est même moins bonne que 5).
 
 Évaluation du meilleur modèle :
 
 | Jeu | RMSE | MAE | R² |
 |---|---|---|---|
-| Validation | 167,66 | – | – |
-| Test | 172,74 | 92,58 | 0,217 |
-| Référence (toujours prédire le prix moyen, 223,70 $) | 195,29 | – | – |
+| Validation (719 annonces) | 214,69 | – | – |
+| Test (917 annonces) | 175,32 | 94,03 | 0,193 |
+| Référence (toujours prédire le prix moyen, 227,21 $) | 195,45 | – | – |
 
-**Pourquoi la RMSE de validation croisée (≈ 376) est-elle plus élevée que celle du test (≈ 173) ?**
-Le jeu contient quelques annonces à des prix extrêmes (8 000 $ à 10 000 $ la nuit, alors que la
-médiane est de 150 $ et le 99e centile de 1 000 $). Ces annonces sont tombées dans l'entraînement, donc
-dans les plis de la validation croisée. La RMSE élevant les erreurs au carré, ces quelques points
-dominent la moyenne des plis. Le classement des combinaisons reste valable, car toutes sont évaluées
-sur les mêmes plis.
+**Pourquoi les trois RMSE sont-elles si différentes ?** La RMSE élève les erreurs au carré : quelques prix
+extrêmes suffisent à la faire monter. Les cinq annonces à 5 000 $ ou plus (jusqu'à 10 000 $) sont toutes dans
+l'apprentissage, donc dans les plis de la validation croisée (RMSE de 421) ; la validation contient une annonce
+à 4 000 $ (RMSE de 215) ; le prix le plus élevé du test est de 2 000 $ (RMSE de 175). Le classement des
+combinaisons reste valable, car toutes sont évaluées sur les mêmes plis.
 
 ### Q9 — Prédictions du meilleur modèle
 
@@ -195,33 +194,33 @@ Extrait des prédictions sur le jeu de test (`erreur = prediction − price`) :
 
 | id | Quartier | Type | Prix réel | Prédiction | Erreur |
 |---|---|---|---|---|---|
-| 100238132_22207774 | Downtown/Civic Center | Private room | 229,0 | 247,65 | 18,65 |
-| 10024887_2277754 | Mission | Private room | 90,0 | 125,57 | 35,57 |
-| 100586872_16376353 | Outer Sunset | Private room | 82,0 | 95,72 | 13,72 |
-| 100800_1728497 | Western Addition | Entire home/apt | 750,0 | 554,12 | −195,88 |
-| 1011441_18893442 | Western Addition | Entire home/apt | 300,0 | 346,77 | 46,77 |
-| 10135_2188976 | Mission | Private room | 101,0 | 103,92 | 2,92 |
-| 10226011_12679234 | Parkside | Entire home/apt | 179,0 | 176,54 | −2,46 |
-| 10234050_21280829 | South of Market | Entire home/apt | 264,0 | 252,11 | −11,89 |
-| 1023546_207980 | Noe Valley | Entire home/apt | 295,0 | 159,58 | −135,42 |
-| 1032643_212783 | Haight Ashbury | Private room | 98,0 | 99,87 | 1,87 |
+| 100238132_22207774 | Downtown/Civic Center | Private room | 229,0 | 244,37 | 15,37 |
+| 10024887_2277754 | Mission | Private room | 90,0 | 127,71 | 37,71 |
+| 100586872_16376353 | Outer Sunset | Private room | 82,0 | 91,54 | 9,54 |
+| 100800_1728497 | Western Addition | Entire home/apt | 750,0 | 453,95 | −296,05 |
+| 1011441_18893442 | Western Addition | Entire home/apt | 300,0 | 383,70 | 83,70 |
+| 10135_2188976 | Mission | Private room | 101,0 | 97,56 | −3,44 |
+| 10226011_12679234 | Parkside | Entire home/apt | 179,0 | 236,99 | 57,99 |
+| 10234050_21280829 | South of Market | Entire home/apt | 264,0 | 241,33 | −22,67 |
+| 1023546_207980 | Noe Valley | Entire home/apt | 295,0 | 176,17 | −118,83 |
+| 1032643_212783 | Haight Ashbury | Private room | 98,0 | 95,08 | −2,92 |
 
 Prix moyen réel et prédit par type de logement (test) :
 
 | Type | Annonces | Prix moyen réel | Prix moyen prédit |
 |---|---|---|---|
-| Entire home/apt | 550 | 281,07 | 290,28 |
-| Private room | 351 | 123,55 | 133,35 |
-| Shared room | 16 | 51,38 | 87,95 |
+| Entire home/apt | 550 | 281,07 | 292,03 |
+| Private room | 351 | 123,55 | 134,43 |
+| Shared room | 16 | 51,38 | 84,39 |
 
-Variables les plus importantes de la forêt : `availability_365` (0,164),
-`calculated_host_listings_count` (0,118), `longitude` (0,111), `latitude` (0,108),
-`number_of_reviews` (0,083), puis le quartier « Seacliff » et le type « Entire home/apt ».
+Variables les plus importantes de la forêt : `calculated_host_listings_count` (0,130), `longitude` (0,108),
+`reviews_per_month` (0,107), `number_of_reviews` (0,105), `latitude` (0,098), `availability_365` (0,090),
+puis le type « Entire home/apt » (0,075).
 
-**Interprétation.** Le modèle fait mieux que la référence (RMSE 172,7 contre 195,3) et retrouve bien
+**Interprétation.** Le modèle fait mieux que la référence (RMSE 175,3 contre 195,4) et retrouve bien
 la hiérarchie des prix selon le type de logement. Les prix courants (chambres privées, logements entre
 100 $ et 300 $) sont estimés à quelques dizaines de dollars près, mais les logements chers sont sous-estimés
-et les « Shared room » (seulement 16 annonces) surestimées. Le R² de 0,22 montre que les variables du jeu de
+et les « Shared room » (seulement 16 annonces) surestimées. Le R² de 0,19 montre que les variables du jeu de
 données (localisation, type, disponibilité, avis) n'expliquent qu'une partie du prix : la surface, le nombre
 de chambres ou les équipements, absents du fichier, compteraient beaucoup.
 
@@ -234,6 +233,9 @@ de chambres ou les équipements, absents du fichier, compteraient beaucoup.
 ---
 
 ## III. Détection d'intrusions — Job 5 et Job 6
+
+> Les chiffres de cette section sont un instantané pris en cours d'exécution (2 000 événements).
+> Le rapport final du groupe (`rapport/Rapport_final.pdf`) donne l'état final (3 100 messages, 587 alertes dans HDFS).
 
 > Code : `src/main/scala/Job5Alertes.scala`, `src/main/scala/Job6Supervision.scala`,
 > lancement : `scripts/lancer_job5_job6.sh job5|job6|producteur`.
