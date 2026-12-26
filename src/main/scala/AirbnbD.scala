@@ -12,7 +12,7 @@ object AirbnbD {
     // Données nettoyées (Q2, membre B)
     val airbnb_data = AirbnbB.preparerDonnees(spark).cache()
     // Diviser les données : entraînement 80 % / test 20 %, validation prise dans l'entraînement (Q5-Q6, membre C)
-    val (training, test, apprentissage, validation) = AirbnbC.decouper(airbnb_data)
+    val (_, test, apprentissage, validation) = AirbnbC.decouper(airbnb_data)
     // Pipeline (Q3-Q4, membre B) : la forêt aléatoire est la dernière étape
     val pipeline = AirbnbB.construirePipeline()
     val RF_regressor = pipeline.getStages.last.asInstanceOf[RandomForestRegressor]
@@ -30,8 +30,9 @@ object AirbnbD {
     val crossvalid = new CrossValidator().setEstimator(pipeline)
       .setEstimatorParamMaps(paramGrid).setEvaluator(evaluator).setNumFolds(3).setSeed(42)
 
-    // Apprentissage de l'algorithme avec les données d'entraînement (le test n'est jamais vu)
-    val model = crossvalid.fit(training)
+    // Apprentissage de l'algorithme avec les données d'apprentissage : la validation et le test
+    // ne sont jamais vus pendant la validation croisée
+    val model = crossvalid.fit(apprentissage)
 
     // RMSE moyenne (3 plis) de chaque combinaison, de la meilleure à la moins bonne
     paramGrid.zip(model.avgMetrics).sortBy(_._2).foreach { case (params, rmse) =>
@@ -42,15 +43,15 @@ object AirbnbD {
     println(s"Meilleur modele : numTrees=${best_RF.getNumTrees}, maxDepth=${best_RF.getMaxDepth}, " +
       s"minInstancesPerNode=${best_RF.getMinInstancesPerNode}")
 
-    // Effectuer les prédictions sur la validation et sur le test
+    // Effectuer les prédictions sur la validation et sur le test (deux jeux jamais vus)
     val predictions_validation = best_model.transform(validation)
     val predictions = best_model.transform(test)
     println("RMSE validation : " + evaluator.evaluate(predictions_validation))
     println("RMSE test : " + evaluator.evaluate(predictions))
     println("MAE test : " + evaluator.setMetricName("mae").evaluate(predictions))
     println("R2 test : " + evaluator.setMetricName("r2").evaluate(predictions))
-    // Référence : toujours prédire le prix moyen de l'entraînement
-    val prix_moyen = training.agg(avg("price")).first().getDouble(0)
+    // Référence : toujours prédire le prix moyen des données d'apprentissage
+    val prix_moyen = apprentissage.agg(avg("price")).first().getDouble(0)
     println(s"Reference (prix moyen = $prix_moyen) : RMSE = " +
       evaluator.setMetricName("rmse").evaluate(test.withColumn("prediction", lit(prix_moyen))))
 
