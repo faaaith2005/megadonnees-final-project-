@@ -6,92 +6,79 @@ import org.apache.spark.ml.regression.{RandomForestRegressionModel, RandomForest
 import org.apache.spark.ml.tuning.{CrossValidator, ParamGridBuilder}
 
 object AirbnbD {
-  def main(args: Array[String]): Unit = {
-    val spark = SparkSession.builder.appName("AirbnbD").master("local[*]").getOrCreate()
-    spark.sparkContext.setLogLevel("WARN")
 
-    // Q2 : nettoyage (membre B), Q3-Q4 : pipeline (membre B), Q5-Q6 : découpage (membre C)
-    val propre = AirbnbB.preparerDonnees(spark).cache()
+  def cross_validation(spark: SparkSession): Unit = {
+    import spark.implicits._
+    // Données nettoyées (Q2, membre B)
+    val airbnb_data = AirbnbB.preparerDonnees(spark).cache()
+    // Diviser les données : entraînement 80 % / test 20 %, validation prise dans l'entraînement (Q5-Q6, membre C)
+    val (training, test, apprentissage, validation) = AirbnbC.decouper(airbnb_data)
+    // Pipeline (Q3-Q4, membre B) : la forêt aléatoire est la dernière étape
     val pipeline = AirbnbB.construirePipeline()
-    val (train, test, apprentissage, validation) = AirbnbC.decouper(propre)
-
-    // la forêt aléatoire est la dernière étape du pipeline
-    val rf = pipeline.getStages.last.asInstanceOf[RandomForestRegressor]
+    val RF_regressor = pipeline.getStages.last.asInstanceOf[RandomForestRegressor]
 
     // Q7 : grille de paramètres (petite : 2 x 2 x 2 = 8 combinaisons)
     val paramGrid = new ParamGridBuilder()
-      .addGrid(rf.numTrees, Array(20, 50))
-      .addGrid(rf.maxDepth, Array(5, 10))
-      .addGrid(rf.minInstancesPerNode, Array(1, 5))
-      .build()
-    println(s"=== Q7 : grille de ${paramGrid.length} combinaisons ===")
-    paramGrid.foreach(p => println(p.toSeq.map(x => s"${x.param.name}=${x.value}").mkString(", ")))
+      .addGrid(RF_regressor.numTrees, Array(20, 50))
+      .addGrid(RF_regressor.maxDepth, Array(5, 10))
+      .addGrid(RF_regressor.minInstancesPerNode, Array(1, 5)).build()
+    println(s"Grille : ${paramGrid.length} combinaisons")
 
-    // Q8 : validation croisée (3 plis) avec la RMSE comme métrique
-    val evaluator = new RegressionEvaluator()
-      .setLabelCol("price")
-      .setPredictionCol("prediction")
-      .setMetricName("rmse")
+    // Q8 : évaluer les performances avec la RMSE
+    val evaluator = new RegressionEvaluator().setLabelCol("price")
+      .setPredictionCol("prediction").setMetricName("rmse")
+    val crossvalid = new CrossValidator().setEstimator(pipeline)
+      .setEstimatorParamMaps(paramGrid).setEvaluator(evaluator).setNumFolds(3).setSeed(42)
 
-    val crossvalid = new CrossValidator()
-      .setEstimator(pipeline)
-      .setEstimatorParamMaps(paramGrid)
-      .setEvaluator(evaluator)
-      .setNumFolds(3)
-      .setSeed(42)
+    // Apprentissage de l'algorithme avec les données d'entraînement (le test n'est jamais vu)
+    val model = crossvalid.fit(training)
 
-    // apprentissage sur les 80 % d'entraînement (le test n'est jamais vu)
-    val model = crossvalid.fit(train)
-
-    println("=== Q8 : RMSE moyenne de chaque combinaison (3 plis) ===")
-    paramGrid.zip(model.avgMetrics).sortBy(_._2).foreach { case (p, rmse) =>
-      println(f"RMSE = $rmse%.2f  <-  " + p.toSeq.map(x => s"${x.param.name}=${x.value}").mkString(", "))
+    // RMSE moyenne (3 plis) de chaque combinaison, de la meilleure à la moins bonne
+    paramGrid.zip(model.avgMetrics).sortBy(_._2).foreach { case (params, rmse) =>
+      println(f"RMSE = $rmse%.2f <- " + params.toSeq.map(p => s"${p.param.name}=${p.value}").mkString(", "))
     }
+    val best_model = model.bestModel.asInstanceOf[PipelineModel]
+    val best_RF = best_model.stages.last.asInstanceOf[RandomForestRegressionModel]
+    println(s"Meilleur modele : numTrees=${best_RF.getNumTrees}, maxDepth=${best_RF.getMaxDepth}, " +
+      s"minInstancesPerNode=${best_RF.getMinInstancesPerNode}")
 
-    val meilleur = model.bestModel.asInstanceOf[PipelineModel]
-    val meilleurRf = meilleur.stages.last.asInstanceOf[RandomForestRegressionModel]
-    println(s"Meilleur modèle : numTrees=${meilleurRf.getNumTrees}, maxDepth=${meilleurRf.getMaxDepth}, " +
-      s"minInstancesPerNode=${meilleurRf.getMinInstancesPerNode}")
+    // Effectuer les prédictions sur la validation et sur le test
+    val predictions_validation = best_model.transform(validation)
+    val predictions = best_model.transform(test)
+    println("RMSE validation : " + evaluator.evaluate(predictions_validation))
+    println("RMSE test : " + evaluator.evaluate(predictions))
+    println("MAE test : " + evaluator.setMetricName("mae").evaluate(predictions))
+    println("R2 test : " + evaluator.setMetricName("r2").evaluate(predictions))
+    // Référence : toujours prédire le prix moyen de l'entraînement
+    val prix_moyen = training.agg(avg("price")).first().getDouble(0)
+    println(s"Reference (prix moyen = $prix_moyen) : RMSE = " +
+      evaluator.setMetricName("rmse").evaluate(test.withColumn("prediction", lit(prix_moyen))))
 
-    // contrôle sur la validation (Q6) et sur le test (Q5)
-    val predValidation = meilleur.transform(validation)
-    val predictions = meilleur.transform(test)
-    val r2 = new RegressionEvaluator().setLabelCol("price").setMetricName("r2")
-    val mae = new RegressionEvaluator().setLabelCol("price").setMetricName("mae")
-    println(f"Validation : RMSE = ${evaluator.evaluate(predValidation)}%.2f")
-    println(f"Test       : RMSE = ${evaluator.evaluate(predictions)}%.2f, " +
-      f"MAE = ${mae.evaluate(predictions)}%.2f, R2 = ${r2.evaluate(predictions)}%.3f")
-
-    // référence : prédire toujours le prix moyen de l'entraînement
-    val moyenne = train.agg(avg("price")).first().getDouble(0)
-    val rmseRef = evaluator.evaluate(test.withColumn("prediction", lit(moyenne)))
-    println(f"Référence (prix moyen = $moyenne%.2f) : RMSE = $rmseRef%.2f")
-
-    // Q9 : prédictions du meilleur modèle sur les données de test
-    println("=== Q9 : prédictions du meilleur modèle (test) ===")
-    predictions
-      .select(col("id"), col("neighbourhood"), col("room_type"), col("price"),
-        round(col("prediction"), 2).alias("prediction"),
-        round(col("prediction") - col("price"), 2).alias("erreur"))
+    // Q9 : résultat des prédictions du meilleur modèle
+    predictions.select('id, 'neighbourhood, 'room_type, 'price,
+        round('prediction, 2).alias("prediction"), round('prediction - 'price, 2).alias("erreur"))
       .show(20, false)
-
-    println("=== Q9 : prix moyen réel / prédit par type de logement (test) ===")
+    // Prix moyen réel et prédit par type de logement
     predictions.groupBy("room_type")
-      .agg(count("*").alias("annonces"),
-        round(avg("price"), 2).alias("prix_moyen_reel"),
+      .agg(count("*").alias("annonces"), round(avg("price"), 2).alias("prix_moyen_reel"),
         round(avg("prediction"), 2).alias("prix_moyen_predit"))
-      .orderBy(desc("annonces")).show(false)
+      .sort('annonces.desc).show(false)
 
-    println("=== Importance des variables (meilleur modèle) ===")
-    val noms = meilleur.transform(test.limit(1)).schema("features")
-      .metadata.getMetadata("ml_attr").getMetadata("attrs")
-    val attrs = Seq("numeric", "binary").filter(noms.contains)
-      .flatMap(t => noms.getMetadataArray(t)).map(m => (m.getLong("idx").toInt, m.getString("name")))
-      .toMap
-    meilleurRf.featureImportances.toArray.zipWithIndex.sortBy(-_._1).take(10).foreach { case (imp, i) =>
-      println(f"${attrs.getOrElse(i, s"f$i")}%-45s $imp%.4f")
+    // Importance des variables du meilleur modèle (noms lus dans les métadonnées de "features")
+    val attrs = best_model.transform(test.limit(1)).schema("features").metadata
+      .getMetadata("ml_attr").getMetadata("attrs")
+    val noms = Seq("numeric", "binary").filter(attrs.contains).flatMap(t => attrs.getMetadataArray(t))
+      .map(m => m.getLong("idx").toInt -> m.getString("name")).toMap
+    best_RF.featureImportances.toArray.zipWithIndex.sortBy(-_._1).take(10).foreach { case (imp, i) =>
+      println(f"${noms.getOrElse(i, s"f$i")}%-45s $imp%.4f")
     }
+  }
 
+  def main(args: Array[String]): Unit = {
+    val spark = SparkSession.builder.appName("AirbnbD").master("local[*]").getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+    println("=== Q7-Q9 : grille de parametres, Cross Validation (RMSE) et predictions ===")
+    cross_validation(spark)
     spark.stop()
   }
 }
