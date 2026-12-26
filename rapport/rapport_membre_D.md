@@ -296,6 +296,9 @@ dédoublonnage côté consommateur.
  "recu_a":"2026-12-26T17:59:43.606Z"}
 ```
 
+![Alertes lues dans le topic intrusion-alerts](images/kafka_consumer_alertes.png)
+*Figure 1 : alertes publiées par le Job 5, lues avec `kafka-console-consumer`.*
+
 Contenu de HDFS après les exécutions (`hdfs dfs -count /user/ids/alerts/date=*`) :
 
 | Dossier | Fichiers |
@@ -305,15 +308,33 @@ Contenu de HDFS après les exécutions (`hdfs dfs -count /user/ids/alerts/date=*
 | `date=2017-07-06` | 2 |
 | `date=2017-07-07` | 64 |
 
+![Dossiers des alertes dans HDFS](images/hdfs_alertes_dossiers.png)
+*Figure 2 : `/user/ids/alerts` dans l'interface web HDFS : un dossier par date d'événement, plus `_spark_metadata`.*
+
+![Fichiers parquet d'une date](images/hdfs_alertes_fichiers.png)
+*Figure 3 : fichiers parquet de `date=2017-07-04` (réplication 1, un seul DataNode).*
+
 Le topic `intrusion-alerts` contient 530 alertes réparties sur ses 3 partitions (214 / 136 / 180).
 La répartition des dates correspond au calendrier du jeu CICIDS2017 : les attaques DoS sont le mercredi
 5 juillet, DDoS et PortScan le vendredi 7 juillet.
+
+**Temps de traitement des micro-batchs (Spark UI, onglet Structured Streaming).** Sur une exécution de
+9 min 54 s avec un producteur à 300 ms (≈ 3,3 événements/s), le Job 5 a terminé 62 micro-batchs. Le premier
+a rattrapé l'historique du topic (≈ 2 000 événements, ≈ 5,5 s) ; ensuite, chaque micro-batch dure entre
+1 et 1,5 s, nettement moins que le trigger de 5 s : le système n'accumule donc pas de retard.
+
+![Statistiques de la requête streaming du Job 5](images/spark_ui_job5_streaming.png)
+*Figure 4 : débit d'entrée, débit de traitement et durée des micro-batchs du Job 5.*
 
 ### Job 6 — Agrégations temporelles et supervision
 
 Le Job 6 relit `network-events`, applique la même classification, puis lance **7 requêtes** vers le
 récepteur `memory` (chaque résultat devient une table interrogeable par son `queryName`). Toutes les
 20 secondes, le programme interroge ces tables avec `spark.sql` et affiche le tableau de bord.
+Ces requêtes n'ont pas de checkpoint : le récepteur `memory` garde ses résultats en mémoire et Spark
+refuse de reprendre une telle requête depuis un checkpoint. À chaque lancement, le Job 6 recalcule donc
+son tableau de bord depuis le début du topic (`startingOffsets = earliest`). La persistance durable est
+assurée par le Job 5 (alertes dans HDFS).
 
 **Choix du temps de référence.** Les fenêtres utilisent `recu_a`, le timestamp du message Kafka
 (instant de publication). Le timestamp d'origine (2017) ne convient pas ici : le producteur mélange les
@@ -336,6 +357,9 @@ quand le watermark (plus grand `recu_a` vu − 10 s) dépasse sa fin. À la fin 
 suivantes n'apparaissaient pas encore. Elles auraient été émises à l'arrivée de nouveaux événements. Le
 watermark permet aussi à Spark de supprimer l'état des fenêtres fermées. Les autres requêtes, en mode
 *complete*, réaffichent toute la table à chaque micro-batch.
+
+![Les 7 requêtes du Job 6](images/spark_ui_job6_requetes.png)
+*Figure 5 : les 7 requêtes de supervision du Job 6, actives dans l'interface Spark.*
 
 **Résultats sur 2 000 événements analysés** (4 publications successives du producteur) :
 
@@ -366,6 +390,8 @@ Les deux topics ont **3 partitions** (`--partitions 3 --replication-factor 1`, u
 - La source Kafka de Spark crée **une tâche par partition** à chaque micro-batch : avec 3 partitions, les
   3 tâches de lecture et de prédiction tournent en parallèle sur les cœurs disponibles (`local[*]`). Avec une
   seule partition, toute la lecture passerait par une seule tâche.
+  La figure 7 le montre : l'étape de lecture d'un micro-batch compte 3 tâches, une par partition
+  (4, 4 et 5 événements), exécutées en même temps.
 - Le producteur utilise `event_id` comme clé : le hachage de la clé répartit les messages de façon équilibrée.
   Les offsets mesurés sur `network-events` (663 / 653 / 684) et `intrusion-alerts` (214 / 136 / 180) le
   confirment.
@@ -373,6 +399,12 @@ Les deux topics ont **3 partitions** (`--partitions 3 --replication-factor 1`, u
   10 événements/s sur une machine locale. Plus de partitions augmenterait le parallélisme possible, mais aussi
   le nombre de petits fichiers écrits dans HDFS et le coût de planification de chaque micro-batch. Le
   facteur de réplication est 1, car il n'y a qu'un broker.
+
+![Topic intrusion-alerts : 3 partitions](images/kafka_topic_partitions.png)
+*Figure 6 : description du topic `intrusion-alerts` (3 partitions, réplication 1).*
+
+![Trois tâches par micro-batch](images/spark_ui_job5_taches.png)
+*Figure 7 : une étape de lecture du Job 5 : 3 tâches, une par partition Kafka.*
 
 ### Limites
 
