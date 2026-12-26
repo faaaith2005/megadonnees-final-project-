@@ -30,7 +30,7 @@ Chaque membre fournit une fonction réutilisée par le suivant
 \end{figure}
 
 % ----------------------------------------------------------------------
-\section{Exploration et préparation des données (Q1--Q2)}
+\section{Exploration et préparation des données (Q1--Q2)}\label{sec:airbnb-exploration}
 \membre{Imane MALIKI (membre A) --- \code{AirbnbA.scala}}
 
 \paragraph{Lecture.} Le CSV est lu avec les options \code{header},
@@ -168,9 +168,10 @@ Test (20\,\%) & 917 \\
 \section{Grille de paramètres, validation croisée et prédictions (Q7--Q9)}
 \membre{Ayman BOUATTANE (membre D) --- \code{AirbnbD.scala}}
 
-La fonction \code{cross\_validation} réutilise le nettoyage et le pipeline du membre
-B et le découpage du membre C. La forêt aléatoire est la dernière étape du pipeline ;
-on la récupère pour construire la grille sur ses paramètres.
+Le programme réutilise le nettoyage et le pipeline du membre B et le découpage du
+membre C. La fonction \code{cross\_validation} reçoit les données d'apprentissage ;
+la forêt aléatoire étant la dernière étape du pipeline, on la récupère pour construire
+la grille sur ses paramètres.
 
 \subsection{Q7 --- Grille de paramètres}
 
@@ -215,51 +216,93 @@ val crossvalid = new CrossValidator().setEstimator(pipeline)
 val model = crossvalid.fit(apprentissage)
 \end{scala}
 
+\paragraph{Premier essai : toutes les annonces d'apprentissage.} La meilleure
+combinaison est 50 arbres de profondeur 10, avec au moins 5 annonces par feuille, pour
+une RMSE moyenne de 421,0 sur les 3 plis. Cette valeur est très supérieure à la RMSE
+du test (175,3). La RMSE élève les erreurs au carré : quelques prix extrêmes suffisent
+à la faire monter. Or les cinq annonces d'apprentissage à 5\,000~\$ ou plus (jusqu'à
+10\,000~\$) se retrouvent dans les plis de la validation croisée, alors que le prix le
+plus élevé du test est de 2\,000~\$. Ces quelques annonces dominent l'erreur et gênent
+l'apprentissage des prix courants.
+
+\paragraph{Second essai : sans les prix extrêmes.} Nous retirons des données
+d'apprentissage les \textbf{31 annonces de plus de 1\,000~\$}, un seuil proche du
+99\textsuperscript{e} centile (995~\$). Seul l'apprentissage est filtré : la validation
+et le test restent identiques, ce qui permet de comparer les deux modèles sur les mêmes
+annonces, y compris les plus chères. Le nettoyage du membre B n'est pas modifié.
+
+\begin{scala}
+// Seules les données d'apprentissage sont filtrées : la validation et le test restent identiques
+val apprentissage_filtre = apprentissage.filter(col("price") <= PRIX_MAX)   // PRIX_MAX = 1000
+val model_filtre = cross_validation(spark, apprentissage_filtre)
+\end{scala}
+
 \begin{table}[H]\centering
-\caption{RMSE moyenne sur les 3 plis pour chaque combinaison}\label{tab:cv}
-\begin{tabular}{cccc}
+\caption{RMSE moyenne sur les 3 plis pour chaque combinaison, avec et sans les prix extrêmes}\label{tab:cv}
+\small
+\begin{tabular}{ccccc}
 \toprule
-\textbf{numTrees} & \textbf{maxDepth} & \textbf{minInstancesPerNode} & \textbf{RMSE moyenne} \\
+& & & \multicolumn{2}{c}{\textbf{RMSE moyenne (3 plis)}} \\
+\textbf{numTrees} & \textbf{maxDepth} & \textbf{minInstances} & \textbf{Toutes les} & \textbf{Prix} \\
+& & \textbf{PerNode} & \textbf{annonces} & \textbf{$\leq$ 1\,000~\$} \\
 \midrule
-\textbf{50} & \textbf{10} & \textbf{5} & \textbf{421,00} \\
-50 & 5 & 5 & 423,42 \\
-20 & 10 & 5 & 424,08 \\
-20 & 5 & 5 & 425,35 \\
-50 & 5 & 1 & 430,78 \\
-50 & 10 & 1 & 432,95 \\
-20 & 5 & 1 & 434,46 \\
-20 & 10 & 1 & 438,82 \\
+\textbf{50} & \textbf{10} & \textbf{5} & \textbf{421,00} & \textbf{115,86} \\
+20 & 10 & 5 & 424,08 & 115,87 \\
+50 & 10 & 1 & 432,95 & 116,08 \\
+20 & 10 & 1 & 438,82 & 116,28 \\
+20 & 5 & 5 & 425,35 & 120,75 \\
+50 & 5 & 1 & 430,78 & 120,83 \\
+20 & 5 & 1 & 434,46 & 121,16 \\
+50 & 5 & 5 & 423,42 & 121,16 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Le meilleur modèle utilise 50 arbres de profondeur 10, avec au moins 5 annonces par
-feuille. Le paramètre le plus influent est \code{minInstancesPerNode} : les quatre
-meilleures combinaisons ont toutes des feuilles d'au moins 5 annonces. Avec des
-feuilles d'une seule annonce, la profondeur 10 devient même moins bonne que la
-profondeur 5 pour 50 arbres, signe de sur-apprentissage.
+Dans les deux essais, la meilleure combinaison est la même (50 arbres, profondeur 10,
+au moins 5 annonces par feuille). Ce qui change, c'est le paramètre décisif. Avec les
+prix extrêmes, c'est \code{minInstancesPerNode} : des feuilles d'au moins 5 annonces
+empêchent les arbres d'apprendre ces quelques prix par cœur. Sans eux, c'est la
+profondeur : les arbres de profondeur 10 sont nettement meilleurs que ceux de
+profondeur 5, car le modèle peut désormais apprendre des règles plus fines sur les prix
+courants.
 
 \begin{table}[H]\centering
-\caption{Évaluation du meilleur modèle}\label{tab:eval-airbnb}
-\begin{tabular}{lccc}
+\caption{Comparaison des deux modèles sur les mêmes jeux de validation et de test}\label{tab:eval-airbnb}
+\small
+\begin{tabularx}{\linewidth}{XC{3.2cm}C{3.2cm}}
 \toprule
-\textbf{Jeu} & \textbf{RMSE} & \textbf{MAE} & \textbf{R\textsuperscript{2}} \\
+\textbf{Mesure} & \textbf{Apprentissage complet} & \textbf{Sans les prix > 1\,000~\$} \\
 \midrule
-Validation (719 annonces) & 214,69 & -- & -- \\
-Test (917 annonces) & 175,32 & 94,03 & 0,193 \\
-Référence : toujours prédire le prix moyen (227,21~\$) & 195,45 & -- & -- \\
+RMSE de la validation croisée (3 plis) & 421,00 & 115,86 \\
+RMSE validation (719 annonces) & 214,69 & 208,48 \\
+RMSE test (917 annonces) & 175,32 & \textbf{162,05} \\
+MAE test & 94,03 & \textbf{82,22} \\
+R\textsuperscript{2} test & 0,193 & \textbf{0,311} \\
+RMSE test, annonces $\leq$ 1\,000~\$ (908) & 136,88 & \textbf{112,46} \\
+MAE test, annonces $\leq$ 1\,000~\$ (908) & 84,41 & \textbf{71,80} \\
+\midrule
+Référence : prédire le prix moyen de l'apprentissage & 195,45 & 195,98 \\
 \bottomrule
-\end{tabular}
+\end{tabularx}
 \end{table}
 
-\remarque[Pourquoi les trois RMSE sont-elles si différentes ?]{La RMSE élève les
-erreurs au carré : quelques prix extrêmes suffisent à la faire monter. Or ces prix
-ne sont pas répartis de la même façon dans les trois ensembles. Les cinq annonces à
-5\,000~\$ ou plus (jusqu'à 10\,000~\$) sont toutes dans l'apprentissage, donc dans les
-plis de la validation croisée (RMSE de 421). La validation contient une annonce à
-4\,000~\$ (RMSE de 215), et le prix le plus élevé du test est de 2\,000~\$ (RMSE de 175).
-Les RMSE ne sont donc comparables qu'à l'intérieur d'un même ensemble. Le classement
-des combinaisons reste valable, car toutes sont évaluées sur les mêmes plis.}
+Le second modèle est meilleur sur toutes les mesures, alors qu'il est évalué sur
+exactement les mêmes annonces. Sur le test, la RMSE baisse de 175,3 à 162,0 et le
+R\textsuperscript{2} passe de 0,19 à 0,31. Sur les 908 annonces courantes du test,
+l'erreur moyenne baisse de 15\,\% (de 84,4 à 71,8~\$).
+
+\remarque[Des mesures désormais cohérentes]{Sans les prix extrêmes, la RMSE de la
+validation croisée (115,9) est proche de celle du test mesurée sur des annonces
+comparables, de moins de 1\,000~\$ (112,5). L'écart entre les deux mesures venait donc
+bien des quelques annonces extrêmes, et non d'un sur-apprentissage. La RMSE de la
+validation reste élevée (208,5), car ce jeu contient une annonce à 4\,000~\$ que le
+modèle ne peut pas prédire : une seule erreur de cette taille suffit à faire monter la
+RMSE de 719 annonces. C'est la limite du découpage aléatoire, qui place les rares prix
+extrêmes au hasard dans l'un ou l'autre jeu.}
+
+Le modèle retenu est donc le second, entraîné sans les prix extrêmes. Le revers de ce
+choix est que le modèle ne prédit plus de prix très élevés : les logements de plus de
+1\,000~\$, rares sur la plateforme, restent fortement sous-estimés.
 
 \subsection{Q9 --- Prédictions du meilleur modèle}
 
@@ -273,54 +316,57 @@ predictions.select('id, 'neighbourhood, 'room_type, 'price,
 +------------------+---------------------+---------------+-----+----------+-------+
 |id                |neighbourhood        |room_type      |price|prediction|erreur |
 +------------------+---------------------+---------------+-----+----------+-------+
-|100238132_22207774|Downtown/Civic Center|Private room   |229.0|244.37    |15.37  |
-|10024887_2277754  |Mission              |Private room   |90.0 |127.71    |37.71  |
-|100390518_22528452|Downtown/Civic Center|Private room   |75.0 |146.24    |71.24  |
-|100586872_16376353|Outer Sunset         |Private room   |82.0 |91.54     |9.54   |
-|100800_1728497    |Western Addition     |Entire home/apt|750.0|453.95    |-296.05|
-|1011441_18893442  |Western Addition     |Entire home/apt|300.0|383.7     |83.7   |
-|10135_2188976     |Mission              |Private room   |101.0|97.56     |-3.44  |
-|10162964_4616040  |Mission              |Entire home/apt|149.0|192.55    |43.55  |
-|10226011_12679234 |Parkside             |Entire home/apt|179.0|236.99    |57.99  |
-|10234050_21280829 |South of Market      |Entire home/apt|264.0|241.33    |-22.67 |
+|100238132_22207774|Downtown/Civic Center|Private room   |229.0|270.53    |41.53  |
+|10024887_2277754  |Mission              |Private room   |90.0 |134.37    |44.37  |
+|100390518_22528452|Downtown/Civic Center|Private room   |75.0 |153.33    |78.33  |
+|100586872_16376353|Outer Sunset         |Private room   |82.0 |85.04     |3.04   |
+|100800_1728497    |Western Addition     |Entire home/apt|750.0|366.64    |-383.36|
+|1011441_18893442  |Western Addition     |Entire home/apt|300.0|358.21    |58.21  |
+|10135_2188976     |Mission              |Private room   |101.0|96.9      |-4.1   |
+|10162964_4616040  |Mission              |Entire home/apt|149.0|207.41    |58.41  |
+|10226011_12679234 |Parkside             |Entire home/apt|179.0|176.64    |-2.36  |
+|10234050_21280829 |South of Market      |Entire home/apt|264.0|273.18    |9.18   |
 +------------------+---------------------+---------------+-----+----------+-------+
 only showing top 10 rows
 \end{console}
 
 \begin{table}[H]\centering
-\caption{Prix moyen réel et prédit par type de logement (jeu de test)}\label{tab:type}
+\caption{Prix moyen réel et prédit par type de logement (jeu de test, modèle retenu)}\label{tab:type}
 \begin{tabular}{lccc}
 \toprule
 \textbf{Type de logement} & \textbf{Annonces} & \textbf{Prix moyen réel} & \textbf{Prix moyen prédit} \\
 \midrule
-Entire home/apt & 550 & 281,07 & 292,03 \\
-Private room & 351 & 123,55 & 134,43 \\
-Shared room & 16 & 51,38 & 84,39 \\
+Entire home/apt & 550 & 281,07 & 261,28 \\
+Private room & 351 & 123,55 & 122,59 \\
+Shared room & 16 & 51,38 & 62,14 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Les variables les plus importantes de la forêt sont le nombre d'annonces de l'hôte
-(\code{calculated\_host\_listings\_count}, 0,130), la longitude (0,108), le nombre
-d'avis par mois (0,107) et au total (0,105), la latitude (0,098) et la disponibilité
-(0,090), puis le type « Entire home/apt » (0,075).
+Les variables les plus importantes de la forêt sont le type de logement
+(« Entire home/apt » 0,248 et « Private room » 0,139), le nombre d'avis par mois
+(0,119), la latitude (0,084), le nombre minimal de nuits (0,076) et la disponibilité
+(0,070). Avec les prix extrêmes, le type de logement n'arrivait qu'en septième position :
+une fois ces annonces retirées, le modèle retrouve le facteur que l'exploration avait
+déjà désigné comme le plus discriminant (\autoref{sec:airbnb-exploration}).
 
-\paragraph{Interprétation.} Le modèle fait mieux que la référence sur le test (RMSE
-de 175,3 contre 195,4) et retrouve la hiérarchie des prix selon le type de logement.
-Les prix courants (chambres privées, logements entre 100 et 300~\$) sont estimés à
-quelques dizaines de dollars près. En revanche, les logements chers sont sous-estimés
-(750~\$ prédits 454~\$) et les chambres partagées, peu nombreuses (16 annonces), sont
-surestimées. Le R\textsuperscript{2} de 0,19 montre que les variables du fichier
-(localisation, type, disponibilité, avis) n'expliquent qu'une partie du prix : la
-surface, le nombre de chambres ou les équipements, absents du jeu de données,
-compteraient beaucoup.
+\paragraph{Interprétation.} Le modèle fait nettement mieux que la référence sur le
+test (RMSE de 162,0 contre 195,5) et retrouve la hiérarchie des prix selon le type de
+logement : le prix moyen prédit des chambres privées (122,6~\$) est presque exact.
+Les prix courants sont estimés à quelques dizaines de dollars près. En revanche, les
+logements chers restent sous-estimés (750~\$ prédits 367~\$), d'autant plus que le
+modèle n'a vu aucun prix supérieur à 1\,000~\$. Le R\textsuperscript{2} de 0,31 montre
+que les variables du fichier (localisation, type, disponibilité, avis) n'expliquent
+qu'une partie du prix : la surface, le nombre de chambres ou les équipements, absents
+du jeu de données, compteraient beaucoup.
 
 \paragraph{Pistes d'amélioration.}
 \begin{itemize}
-  \item Retirer les prix aberrants au nettoyage (par exemple garder
-        \code{price <= 1000}, proche du 99\textsuperscript{e} centile) réduirait fortement
-        la RMSE et l'écart entre les trois ensembles.
-  \item Prédire \code{log(price)} plutôt que \code{price} limiterait l'effet des prix extrêmes.
-  \item Avec plus de temps de calcul, la grille pourrait inclure davantage d'arbres et
-        \code{subsamplingRate}.
+  \item Prédire \code{log(price)} plutôt que \code{price} : un essai avec les mêmes
+        paramètres donne une MAE de test plus faible (78,8~\$ au lieu de 94,0~\$ sur
+        l'apprentissage complet), au prix d'une RMSE un peu moins bonne que le filtrage.
+  \item Un découpage stratifié par tranche de prix répartirait les rares prix extrêmes
+        entre les trois jeux et rendrait leurs RMSE plus comparables.
+  \item Avec plus de temps de calcul, la grille pourrait inclure davantage d'arbres, une
+        profondeur supérieure à 10 et \code{subsamplingRate}.
 \end{itemize}

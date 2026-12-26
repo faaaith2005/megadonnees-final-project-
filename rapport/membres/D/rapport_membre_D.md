@@ -130,6 +130,9 @@ seulement du nombre de matchs gagnés.
 
 ## II. Airbnb — Questions 7 à 9
 
+> Version finale : le modèle retenu est entraîné sans les 31 annonces de plus de 1 000 $ (RMSE test 162,0,
+> R² 0,31). La comparaison complète avec le modèle ci-dessous est dans `rapport/Rapport_final.pdf`.
+
 Nous réutilisons le nettoyage (`AirbnbB.preparerDonnees`) et le pipeline du membre B
 (`StringIndexer` → `Imputer` → `OneHotEncoder` → `VectorAssembler` → `RandomForestRegressor`, label
 `price`), ainsi que le découpage du membre C (`AirbnbC.decouper` : 80 % entraînement / 20 % test,

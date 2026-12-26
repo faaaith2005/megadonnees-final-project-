@@ -17,8 +17,10 @@ ont reçu une réponse exécutée sur les données réelles.
         le simple nombre de victoires.
   \item \textbf{Airbnb.} La forêt aléatoire choisie par validation croisée (50 arbres,
         profondeur 10, au moins 5 annonces par feuille) fait mieux qu'une prédiction
-        constante (RMSE de 175,3 contre 195,4 sur le test), mais n'explique qu'environ un
-        cinquième de la variance du prix. Les variables disponibles ne décrivent pas le
+        constante. Retirer de l'apprentissage les 31 annonces de plus de 1\,000~\$ fait
+        baisser la RMSE du test de 175,3 à 162,0 et monter le R\textsuperscript{2} de 0,19
+        à 0,31, sur les mêmes annonces de test. Le modèle n'explique pourtant qu'environ
+        un tiers de la variance du prix : les variables disponibles ne décrivent pas le
         logement lui-même (surface, nombre de chambres).
   \item \textbf{Détection d'intrusions.} La forêt aléatoire pondérée obtient une accuracy
         de 0,99 et un taux de faux positifs de 0,8\,\% sur le test. La chaîne streaming
@@ -60,8 +62,9 @@ Reprise impossible du Job 6 (D) & Le récepteur \code{memory} refuse les checkpo
   \item \textbf{Échantillon d'entraînement.} Le modèle de détection a été entraîné sur
         5\,\% des données d'entraînement ; un entraînement complet demanderait une machine
         plus puissante ou un cluster.
-  \item \textbf{Prix Airbnb.} Retirer les prix aberrants ou prédire \code{log(price)}
-        réduirait l'effet des annonces extrêmes sur la RMSE.
+  \item \textbf{Prix Airbnb.} Le modèle retenu ne prédit plus les prix supérieurs à
+        1\,000~\$. Prédire \code{log(price)} ou stratifier le découpage par tranche de
+        prix permettrait de mieux traiter ces annonces rares.
   \item \textbf{Streaming.} Une comparaison systématique de plusieurs durées de trigger
         (1, 5 et 10~s) reste à faire. Le trigger de 5~s crée beaucoup de petits fichiers
         dans HDFS, qu'un compactage périodique regrouperait. Enfin, les sept requêtes du
