@@ -58,9 +58,9 @@ object Job6Supervision {
 
     println(s"Job6 demarre (trigger : $TRIGGER), 7 requetes vers le recepteur memory")
 
-    // Tableau de bord : interroger les tables toutes les 20 secondes
-    while (spark.streams.active.nonEmpty) {
-      spark.streams.awaitAnyTermination(20000)
+    // Tableau de bord : interroger les tables toutes les 20 secondes (Ctrl+C pour arrêter)
+    while (true) {
+      Thread.sleep(20000)
       println(s"\n################ Supervision ${java.time.LocalTime.now()} ################")
       println("=== 1. Suspects par fenetre de 10 s (tumbling + watermark, fenetres fermees) ===")
       spark.sql("select window.start as debut, window.end as fin, suspects from suspects_10s order by debut")
@@ -75,18 +75,19 @@ object Job6Supervision {
       spark.sql("select source_ip, count as suspects from suspects_ip order by suspects desc")
         .show(10, false)
       println("=== 5. Normaux / suspects par fenetre de 10 s ===")
-      spark.sql("""select window.start as debut,
-                  |  sum(case when statut = 'normal' then count else 0 end) as normaux,
-                  |  sum(case when statut = 'suspect' then count else 0 end) as suspects
-                  |from normaux_suspects group by window.start order by debut""".stripMargin)
+      spark.sql("select window.start as debut, statut, count from normaux_suspects")
+        .groupBy("debut").pivot("statut").sum("count").sort("debut")
         .show(50, false)
       println("=== 6. Nombre total d'evenements analyses ===")
-      spark.sql("select count as total from total").show(false)
+      val totalDF = spark.sql("select count as total from total")
+      totalDF.show(false)
       println("=== 7. Repartition des intrusions par categorie (tout le trafic) ===")
-      spark.sql("""select statut, predicted_label as categorie, count as evenements,
-                  |  round(count * 100 / sum(count) over (), 2) as pourcentage
-                  |from repartition order by evenements desc""".stripMargin)
-        .show(false)
+      if (totalDF.count() > 0) {
+        val total = totalDF.first().getLong(0)
+        spark.sql("select statut, predicted_label as categorie, count as evenements, " +
+          s"round(count * 100 / $total, 2) as pourcentage from repartition order by evenements desc")
+          .show(false)
+      }
     }
   }
 

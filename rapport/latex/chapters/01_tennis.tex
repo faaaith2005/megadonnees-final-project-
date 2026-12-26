@@ -255,17 +255,22 @@ attribué par l'algorithme ; il sert seulement à distinguer les deux groupes.
 \subsection{Question 6 : les deux qualifiés de chaque groupe}
 
 Le nombre de victoires en poule est le degré sortant dans le sous-graphe
-« Round Robin ». Une fenêtre (\code{Window}) partitionnée par groupe classe les
-joueurs, et l'on garde les deux premiers. Une jointure externe avec \code{coalesce}
-donne 0 victoire à un joueur qui n'a gagné aucun match.
+« Round Robin ». Une jointure externe avec \code{coalesce} donne 0 victoire à un
+joueur qui n'a gagné aucun match. Pour chacun des deux groupes, on trie ensuite ses
+joueurs par nombre de victoires décroissant et on garde les deux premiers
+(\code{limit(2)}).
 
 \begin{scala}
 val victoires = subgraph.filterEdges("round = 'Round Robin'").outDegrees
-val par_groupe = Window.partitionBy("component").orderBy('victoires.desc)
-groupes.join(victoires, Seq("id"), "left")
+// Un joueur sans victoire n'a pas de degré sortant : on lui donne 0
+val classement = groupes.join(victoires, Seq("id"), "left")
   .withColumn("victoires", coalesce('outDegree, lit(0)))
-  .withColumn("rang", row_number().over(par_groupe))
-  .filter('rang <= 2)
+  .select("component", "name", "victoires")
+// Pour chaque groupe, garder les deux joueurs qui ont le plus de victoires
+classement.select("component").distinct().collect().foreach { groupe =>
+  classement.filter('component === groupe.getLong(0))
+    .sort('victoires.desc).limit(2).show(false)
+}
 \end{scala}
 
 \begin{table}[H]\centering

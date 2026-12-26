@@ -14,39 +14,38 @@ object AirbnbA {
     df.printSchema()  // noms et types des colonnes
     df.show(5)        // les 5 premières lignes
     println("=== 1. Valeurs manquantes par colonne ===")
-    df.select(df.columns.map(c => sum(col(c).isNull.cast("int")).alias(c)): _*)
-      .show(1, 0, true)
+    for (c <- df.columns)
+      println(s"$c : ${df.filter(col(c).isNull).count()}")
 
     // conversion temporaire des colonnes numériques, pour pouvoir calculer
     val colonnes = Seq("price", "minimum_nights", "number_of_reviews",
       "reviews_per_month", "calculated_host_listings_count", "availability_365")
-    val num = df.select(col("room_type") +: col("neighbourhood") +:
-      colonnes.map(c => col(c).cast("double").alias(c)): _*)
+    var num = df
+    for (c <- colonnes)
+      num = num.withColumn(c, col(c).cast("double"))
 
     println("=== 2. Statistiques (min, max, moyenne) ===")
-    num.describe(colonnes: _*).show()
+    num.describe("price", "minimum_nights", "number_of_reviews",
+      "reviews_per_month", "calculated_host_listings_count", "availability_365").show()
 
-    println("=== 3. Prix : 25 %, mediane, 75 %, 99 % ===")
-    println(num.stat.approxQuantile("price", Array(0.25, 0.5, 0.75, 0.99), 0.001).mkString(", "))
-
-    println("=== 4. Prix par type de logement ===")
+    println("=== 3. Prix par type de logement ===")
     num.groupBy("room_type")
       .agg(count("*").alias("annonces"), round(avg("price"), 2).alias("prix_moyen"))
       .orderBy(desc("annonces")).show()
 
-    println("=== 5. Les 10 quartiers avec le plus d'annonces ===")
+    println("=== 4. Les 10 quartiers avec le plus d'annonces ===")
     num.groupBy("neighbourhood")
       .agg(count("*").alias("annonces"), round(avg("price"), 2).alias("prix_moyen"))
       .orderBy(desc("annonces")).show(10, false)
 
-    println("=== 6. Correlation avec le prix ===")
+    println("=== 5. Correlation avec le prix ===")
     for (c <- colonnes.tail)
-      println(s"$c : ${num.na.drop(Seq("price", c)).stat.corr("price", c)}")
-    println("=== 7. Doublons ===")
+      num.select(round(corr("price", c), 4).alias(s"correlation price / $c")).show()
+    println("=== 6. Doublons ===")
     println(s"Lignes en double : ${df.count() - df.dropDuplicates().count()}")
     println(s"Quartiers differents : ${df.select("neighbourhood").distinct().count()}")
 
-    println("=== 8. Repartition des prix ===")
+    println("=== 7. Repartition des prix ===")
     num.withColumn("tranche",
         when(col("price") < 100, "1) moins de 100")
           .when(col("price") < 200, "2) 100 a 199")
@@ -55,9 +54,6 @@ object AirbnbA {
           .otherwise("5) 1000 et plus"))
       .groupBy("tranche").count().orderBy("tranche").show(false)
 
-    println("=== 9. Prix median par type de logement ===")
-    num.groupBy("room_type")
-      .agg(expr("percentile_approx(price, 0.5)").alias("prix_median")).show()
     println("=== Q2 : Preparation ===")
     val propre = df
       // a) concatener host_id et id

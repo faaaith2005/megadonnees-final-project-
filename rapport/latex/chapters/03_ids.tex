@@ -164,7 +164,7 @@ Taux de faux positifs & 0,1013 & 0,0215 & \textbf{0,0083} \\
 \end{table}
 
 \paragraph{Sélection.} Le critère est le macro F1, qui donne le même poids à chaque
-classe, puis le taux de faux positifs en cas d'égalité. La forêt aléatoire est
+classe et ne se laisse donc pas dominer par la classe BENIGN. La forêt aléatoire est
 retenue : elle a le meilleur macro F1 et le plus faible taux de faux positifs (moins
 de 1\,\% du trafic bénin signalé à tort). Elle détecte cependant mal les attaques XSS
 et les injections SQL, très rares.
@@ -180,10 +180,8 @@ taux de faux positifs 0,0083. La plupart des familles d'attaques ont un F1 supé
 0,98 (DDoS, DoS Hulk, PortScan, FTP-Patator, SSH-Patator\dots). Les faiblesses sont
 nettes sur les classes rares ou proches du trafic web normal : Bot (précision de 0,13
 pour un rappel de 0,99 : 2\,643 flux bénins sont classés Bot à tort), Web Attack -- Brute Force
-(F1 de 0,43), Sql Injection (5 flux, F1 de 0,29) et XSS (F1 de 0,06). Les variables les
-plus importantes sont le port de destination (0,070), la taille maximale des paquets
-aller (0,036) et le volume total des paquets aller (0,034). Les matrices de confusion
-sont données en \autoref{annexe:matrices}.
+(F1 de 0,43), Sql Injection (5 flux, F1 de 0,29) et XSS (F1 de 0,06). Les matrices de
+confusion sont données en \autoref{annexe:matrices}.
 
 % ----------------------------------------------------------------------
 \section{Job 3 : producteur Kafka}
@@ -192,22 +190,40 @@ sont données en \autoref{annexe:matrices}.
 Le producteur lit le jeu de test préparé par le Job 1 (\fpath{sortie/test}), retire la
 colonne \code{label}, mélange les événements (\code{orderBy(rand(42))}) pour mêler
 trafic bénin et attaques, puis publie chaque événement en JSON dans le topic
-\code{network-events}. Le message contient \code{event\_id}, les métadonnées du flux,
-les 70 variables et un champ \code{published\_at}. La clé du message est
-\code{event\_id}, ce qui répartit les messages entre les trois partitions par hachage.
+\code{network-events}. Le message contient \code{event\_id}, les métadonnées du flux et
+les 70 variables. La clé du message est \code{event\_id}, ce qui répartit les messages
+entre les trois partitions par hachage. Kafka ajoute lui-même à chaque message son
+instant de publication (le \emph{timestamp} du message), que les jobs 5 et 6
+utilisent.
 
 \begin{scala}
-val record = new ProducerRecord[String, String](topicName, eventId, payload)
-producer.send(record)
-...
-if (intervalleMs > 0) Thread.sleep(intervalleMs)
+// Mélanger les événements (trafic bénin et attaques) et en garder maxEvents
+val evenements = testDF.orderBy(rand(42L)).limit(maxEvents)
+  .select(col("event_id"), to_json(struct(col("*"))).alias("json"))
+  .collect()
+
+// Publication progressive : un message toutes les intervalleMs millisecondes
+for (ligne <- evenements) {
+  producer.send(new ProducerRecord[String, String]("network-events", ligne.getString(0), ligne.getString(1)))
+  compteur = compteur + 1
+  if (compteur % 25 == 0) println(s"Envoyes : $compteur")
+  Thread.sleep(intervalleMs)
+}
 \end{scala}
 
 L'intervalle entre deux envois (200~ms par défaut) et le nombre d'événements (500 par
 défaut) sont des arguments du programme : on contrôle ainsi le débit de publication.
 Chaque message pèse environ 1\,900 à 2\,300 octets.
 
-\capture[0.8]{B/job3_producer}{Exécution du producteur : 500 événements publiés (membre B)}
+\begin{console}
+=== Producteur Kafka (Job 3) : topic network-events, intervalle 100 ms ===
+Evenements a publier : 100
+Envoyes : 25
+Envoyes : 50
+Envoyes : 75
+Envoyes : 100
+Publication terminee : 100 evenements envoyes sur le topic network-events
+\end{console}
 
 % ----------------------------------------------------------------------
 \section{Job 4 : détection des intrusions en streaming}
@@ -221,37 +237,59 @@ message mal formé en champs \code{null} au lieu d'arrêter le flux.
 
 \paragraph{Validation et classification.} Un événement est valide si son
 identifiant, son timestamp et toutes ses variables sont présents et ne valent pas
-NaN, car la forêt ne tolère pas de valeurs manquantes. Dans \code{foreachBatch}, le
-micro-batch est mis en cache, les événements valides passent dans le modèle et les
-invalides sont affichés à part, sans interrompre le flux. La confiance est la plus
-grande probabilité donnée par la forêt ; le statut vaut \code{normal} si la classe
-prédite est BENIGN et \code{suspect} sinon.
+NaN, car la forêt ne tolère pas de valeurs manquantes. Les événements valides passent
+dans le modèle ; le statut vaut \code{normal} si la classe prédite est BENIGN et
+\code{suspect} sinon. Les événements invalides sont envoyés vers une seconde requête,
+qui les affiche à part sans interrompre le flux.
 
 \begin{scala}
-val resultats = modele.transform(lot.filter(valide)).select(
+// un événement est valide si l'identifiant, le timestamp et toutes les variables sont présents
+var valide = col("event_id").isNotNull && col("timestamp").isNotNull
+for (v <- variables)
+  valide = valide && col(v).isNotNull && !isnan(col(v))
+
+val resultats = modele.transform(evenements.filter(valide)).select(
   col("event_id"), col("timestamp"), col("source_ip"), col("destination_ip"),
   col("protocol"), col("predicted_label"),
-  round(array_max(vector_to_array(col("probability"))), 4).alias("confiance"),
   when(col("predicted_label") === "BENIGN", "normal").otherwise("suspect").alias("statut"))
+val invalides = evenements.filter(!valide).select(substring(col("brut"), 1, 100).alias("message"))
 \end{scala}
 
 \paragraph{Déclenchement.} Le trigger est un \code{ProcessingTime} lu dans la variable
 d'environnement \code{TRIGGER} (5 secondes par défaut) : on peut changer la durée du
-micro-batch sans recompiler. Chaque micro-batch affiche son temps de traitement.
+micro-batch sans recompiler. Le temps de traitement de chaque micro-batch se lit dans
+l'onglet Structured Streaming de l'interface Spark.
 
-\paragraph{Tests.} Sur des messages synthétiques, un message valide est classé
-BENIGN (confiance 0,8713) et un message invalide est bien rejeté. Sur des données
-réelles (Job 3, 500 événements), les micro-batchs détectent des attaques DDoS
-(confiance 0,9998) et DoS Hulk (confiance 1,0) venant de 172.16.0.1 vers
-192.168.10.50.
+\paragraph{Tests.} Sur les événements réels publiés par le Job 3, le Job 4 classe le
+trafic interne comme BENIGN et détecte des attaques DDoS et DoS Hulk venant de
+172.16.0.1 vers 192.168.10.50 (extrait ; les identifiants sont raccourcis) :
 
-\capture[0.9]{C/job4_synthetique}{Job 4 sur des messages synthétiques : un événement valide, un invalide rejeté (membre C)}
-\capture[0.9]{C/job4_ddos}{Job 4 sur des événements réels : détection d'une attaque DDoS (membre C)}
+\begin{console}
++---------------+-------------------+-------------+--------------+--------+---------------+-------+
+|event_id       |timestamp          |source_ip    |destination_ip|protocol|predicted_label|statut |
++---------------+-------------------+-------------+--------------+--------+---------------+-------+
+|0b32afac06d9...|2017-07-07 13:36:00|192.168.10.14|69.16.175.42  |6.0     |BENIGN         |normal |
+|12de81fa7ae0...|2017-07-03 09:29:25|192.168.10.3 |192.168.10.1  |17.0    |BENIGN         |normal |
+|917c7602c0e5...|2017-07-07 16:00:00|172.16.0.1   |192.168.10.50 |6.0     |DDoS           |suspect|
+|e9f80f593668...|2017-07-05 10:58:00|172.16.0.1   |192.168.10.50 |6.0     |DoS Hulk       |suspect|
+\end{console}
 
-Les temps observés sur les premiers micro-batchs (6,9 à 12,4~s) comprennent le
-démarrage de Spark et le chargement du modèle. Une fois le système lancé, un
-micro-batch de quelques événements prend environ 1 à 1,5~s (mesure du Job 5,
-\autoref{sec:job5-perf}).
+Pour tester les erreurs de données, deux messages invalides ont été publiés à la main
+dans le topic : un texte qui n'est pas du JSON, et un JSON sans les variables du
+modèle. Les deux sont écartés du modèle et affichés par la requête des invalides :
+
+\begin{console}
++--------------------------------------------------------------------+
+|message                                                             |
++--------------------------------------------------------------------+
+|message invalide                                                    |
+|{"event_id":"test-sans-variables","timestamp":"2017-07-07 10:00:00"}|
++--------------------------------------------------------------------+
+\end{console}
+
+Le premier micro-batch, qui rattrape l'historique du topic et charge le modèle, est le
+plus long. Une fois le système lancé, un micro-batch de quelques événements prend
+environ 1 à 1,5~s (mesure du Job 5, \autoref{sec:job5-perf}).
 
 % ----------------------------------------------------------------------
 \section{Job 5 : publication et stockage des alertes}\label{sec:job5}
@@ -364,15 +402,16 @@ réplication est fixé à 1 (\code{spark.hadoop.dfs.replication}).
 
 \subsection{Résultats}
 
-À la fin des essais, le topic \code{network-events} contenait 3\,100 messages. Les
-alertes ont été vérifiées dans les deux récepteurs durables :
+À la fin des essais, le topic \code{network-events} contenait 3\,200 messages valides
+(plus les 2 messages invalides du test du Job 4). Les alertes ont été vérifiées dans
+les deux récepteurs durables :
 
 \begin{itemize}
-  \item \textbf{HDFS} contient \textbf{587 alertes}, exactement le nombre d'événements
-        suspects compté par le Job 6 sur les mêmes 3\,100 messages : 7 le 4 juillet 2017,
-        280 le 5, 3 le 6 et 297 le 7. Cette répartition suit le calendrier de CICIDS2017 :
+  \item \textbf{HDFS} contient \textbf{607 alertes}, exactement le nombre d'événements
+        suspects compté par le Job 6 sur les mêmes 3\,200 messages : 7 le 4 juillet 2017,
+        291 le 5, 3 le 6 et 306 le 7. Cette répartition suit le calendrier de CICIDS2017 :
         les attaques DoS ont eu lieu le mercredi 5 juillet, DDoS et PortScan le vendredi 7.
-  \item Le topic \textbf{\code{intrusion-alerts}} contient 739 messages (291, 200 et 248
+  \item Le topic \textbf{\code{intrusion-alerts}} contient 759 messages (300, 206 et 253
         selon la partition), mais seulement 189 identifiants distincts, comme dans HDFS. Les
         152 messages en plus sont donc des alertes publiées une seconde fois : le Job 5 a
         été arrêté et relancé plusieurs fois pendant les essais, et la publication dans
@@ -471,7 +510,7 @@ le début du topic. La persistance durable est assurée par le Job 5.
 
 \subsection{Résultats du tableau de bord}
 
-Le dernier tableau de bord porte sur les 3\,100 messages du topic
+Le dernier tableau de bord porte sur les 3\,200 messages valides du topic
 (\autoref{tab:repartition}).
 
 \begin{table}[H]\centering
@@ -480,26 +519,26 @@ Le dernier tableau de bord porte sur les 3\,100 messages du topic
 \toprule
 \textbf{Statut} & \textbf{Catégorie prédite} & \textbf{Événements} & \textbf{\%} \\
 \midrule
-normal & BENIGN & 2\,513 & 81,06 \\
-suspect & DoS Hulk & 238 & 7,68 \\
-suspect & DDoS & 172 & 5,55 \\
-suspect & PortScan & 132 & 4,26 \\
-suspect & DoS GoldenEye & 24 & 0,77 \\
-suspect & DoS Slowhttptest & 9 & 0,29 \\
-suspect & FTP-Patator & 5 & 0,16 \\
+normal & BENIGN & 2\,593 & 81,03 \\
+suspect & DoS Hulk & 247 & 7,72 \\
+suspect & DDoS & 179 & 5,59 \\
+suspect & PortScan & 134 & 4,19 \\
+suspect & DoS GoldenEye & 26 & 0,81 \\
+suspect & DoS Slowhttptest & 9 & 0,28 \\
 suspect & DoS slowloris & 5 & 0,16 \\
+suspect & FTP-Patator & 5 & 0,16 \\
 suspect & SSH-Patator & 2 & 0,06 \\
 \midrule
-& \textbf{Total analysé} & \textbf{3\,100} & 100 \\
+& \textbf{Total analysé} & \textbf{3\,200} & 100 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{itemize}
-  \item \textbf{Part des suspects.} 18,94\,\% des messages sont suspects (587 sur
-        3\,100), une proportion proche de la part d'attaques dans le jeu de test
+  \item \textbf{Part des suspects.} 18,97\,\% des messages sont suspects (607 sur
+        3\,200), une proportion proche de la part d'attaques dans le jeu de test
         (environ 17\,\%).
-  \item \textbf{Suspects par IP source.} 172.16.0.1 concentre 583 alertes et
+  \item \textbf{Suspects par IP source.} 172.16.0.1 concentre 603 alertes et
         192.168.10.16 en a 4. Dans CICIDS2017, 172.16.0.1 est l'adresse par laquelle
         passent les attaques venant de l'extérieur (pare-feu avec NAT) : ce résultat
         est attendu.
@@ -507,7 +546,7 @@ suspect & SSH-Patator & 2 & 0,06 \\
         une fenêtre pleine contient environ 100 messages, dont 15 à 25 suspects (par
         exemple 79 normaux et 21 suspects pour la fenêtre de 18:18:20).
   \item \textbf{Évolution des alertes.} La fenêtre glissante de 30~s montre une
-        « vague » à chaque exécution du producteur, avec un maximum de 59 alertes sur la
+        « vague » à chaque exécution du producteur, par exemple 59 alertes sur la
         fenêtre [18:18:40 ; 18:19:10[.
 \end{itemize}
 
@@ -527,13 +566,13 @@ suspect & SSH-Patator & 2 & 0,06 \\
 +-------------+--------+
 |source_ip    |suspects|
 +-------------+--------+
-|172.16.0.1   |583     |
+|172.16.0.1   |603     |
 |192.168.10.16|4       |
 +-------------+--------+
 \end{console}
 
-\remarque[Messages et événements distincts]{Les 3\,100 messages ne correspondent qu'à
-1\,000 événements distincts. Le producteur a été lancé plusieurs fois, et comme il
+\remarque[Messages et événements distincts]{Les 3\,200 messages valides ne correspondent
+qu'à 1\,000 événements distincts. Le producteur a été lancé plusieurs fois, et comme il
 mélange les événements avec une graine fixe (\code{rand(42)}), chaque exécution
 republie les mêmes premiers événements. Le Job 6 compte donc des messages reçus, ce
 qui correspond au fonctionnement d'un IDS réel, où un même flux rejoué serait analysé
@@ -551,8 +590,8 @@ l'étape de lecture d'un micro-batch compte 3 tâches, une par partition (4, 4 e
 événements), exécutées en même temps. Avec une seule partition, toute la lecture
 passerait par une seule tâche.
 
-La clé \code{event\_id} répartit les messages de façon équilibrée : 1\,027, 1\,006 et
-1\,067 messages par partition pour \code{network-events}. Trois partitions (et
+La clé \code{event\_id} répartit les messages de façon équilibrée : 1\,064, 1\,033 et
+1\,105 messages par partition pour \code{network-events}. Trois partitions (et
 \code{spark.sql.shuffle.partitions = 3}) suffisent pour le débit d'une machine locale.
 Davantage de partitions augmenterait le parallélisme possible, mais aussi le nombre
 de petits fichiers écrits dans HDFS et le coût de planification de chaque micro-batch.

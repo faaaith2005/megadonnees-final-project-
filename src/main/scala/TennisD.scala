@@ -1,6 +1,5 @@
 import org.apache.spark.sql.{DataFrame, SparkSession}
 import org.apache.spark.sql.functions._
-import org.apache.spark.sql.expressions.Window
 import org.graphframes.GraphFrame
 
 object TennisD {
@@ -38,15 +37,15 @@ object TennisD {
     import spark.implicits._
     // Nombre de victoires en poule = degré sortant dans le sous-graphe Round Robin
     val victoires = subgraph.filterEdges("round = 'Round Robin'").outDegrees
-    // Classer les joueurs de chaque groupe du plus grand au plus petit nombre de victoires
-    val par_groupe = Window.partitionBy("component").orderBy('victoires.desc)
-    groupes.join(victoires, Seq("id"), "left")
+    // Un joueur sans victoire n'a pas de degré sortant : on lui donne 0
+    val classement = groupes.join(victoires, Seq("id"), "left")
       .withColumn("victoires", coalesce('outDegree, lit(0)))
-      .withColumn("rang", row_number().over(par_groupe))
-      .filter('rang <= 2)
-      .sort("component", "rang")
       .select("component", "name", "victoires")
-      .show(false)
+    // Pour chaque groupe, garder les deux joueurs qui ont le plus de victoires
+    classement.select("component").distinct().collect().foreach { groupe =>
+      classement.filter('component === groupe.getLong(0))
+        .sort('victoires.desc).limit(2).show(false)
+    }
   }
 
   // Q7 : sous-graphe des tournois Grand Slam, Masters 1000 et ATP 500

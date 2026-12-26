@@ -1,5 +1,3 @@
-import java.nio.file.{Files, Paths}
-import scala.collection.JavaConverters._
 import org.apache.spark.ml.PipelineModel
 import org.apache.spark.ml.functions.vector_to_array
 import org.apache.spark.sql.{DataFrame, SparkSession}
@@ -14,18 +12,18 @@ object Job5Alertes {
   // Durée du micro-batch (paramètre expérimental, modifiable avec la variable TRIGGER)
   val TRIGGER = sys.env.getOrElse("TRIGGER", "5 seconds")
 
-  // Mêmes variables que l'entraînement (Job1 et Job2)
-  val variables: List[String] = Files.readAllLines(Paths.get("modele_final/features.txt"))
-    .asScala.map(_.trim).filter(_.nonEmpty).toList
+  // Mêmes variables que l'entraînement (Job1 et Job2), lues dans features.txt
+  def variables(spark: SparkSession): List[String] =
+    spark.sparkContext.textFile("modele_final/features.txt").collect().toList
 
   // Lecture du topic network-events et désérialisation JSON (même schéma que le Job 4)
   def fromKafka(spark: SparkSession): DataFrame = {
     import spark.implicits._
-    val eventSchema = StructType(
-      Seq("event_id", "flow_id", "source_ip", "source_port", "destination_ip")
-        .map(StructField(_, StringType)) ++
-        Seq("timestamp", "published_at").map(StructField(_, TimestampType)) ++
-        variables.map(StructField(_, DoubleType)))
+    val eventSchema = StructType(Array(
+        StructField("event_id", StringType), StructField("flow_id", StringType),
+        StructField("source_ip", StringType), StructField("source_port", StringType),
+        StructField("destination_ip", StringType), StructField("timestamp", TimestampType)) ++
+      variables(spark).map(v => StructField(v, DoubleType)))
 
     val kafkaDF = spark.readStream.format("kafka")
       .option("kafka.bootstrap.servers", "localhost:9092")
@@ -44,8 +42,11 @@ object Job5Alertes {
     import spark.implicits._
     val model = PipelineModel.load("modele_final/modele")
     // Un événement est valide si l'identifiant, le timestamp et toutes les variables sont présents
-    val valide = 'event_id.isNotNull && 'timestamp.isNotNull &&
-      variables.map(v => col(v).isNotNull && !isnan(col(v))).reduce(_ && _)
+    var valide = 'event_id.isNotNull && 'timestamp.isNotNull
+    for (v <- variables(spark))
+      valide = valide && col(v).isNotNull && !isnan(col(v))
+    // Confiance : la plus grande des probabilités données par la forêt pour les 15 classes
+    // (vector_to_array transforme le vecteur "probability" en tableau, array_max en prend le maximum)
     val predictionsDF = model.transform(eventsDF.filter(valide))
       .withColumn("confiance", round(array_max(vector_to_array('probability)), 4))
       .withColumn("statut", when('predicted_label === "BENIGN", "normal").otherwise("suspect"))
@@ -117,6 +118,7 @@ object Job5Alertes {
     val fileSQ = alertsToFileSink(spark, alertsDF)
     val consoleSQ = alertsToConsoleSink(spark, alertsDF)
     println(s"Job5 demarre (trigger : $TRIGGER) -> topic intrusion-alerts et $BASE/alerts")
-    spark.streams.awaitAnyTermination()
+    // Les trois requêtes tournent en parallèle ; on attend la fin de la première
+    kafkaSQ.awaitTermination()
   }
 }

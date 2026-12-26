@@ -39,36 +39,36 @@ plusieurs lignes et contiennent des guillemets, ce qui décalerait les colonnes 
 une lecture simple.
 
 \paragraph{Exploration.} L'analyse porte sur les valeurs manquantes, les
-statistiques des colonnes numériques, les quantiles du prix, le prix par type de
+statistiques des colonnes numériques, la répartition des prix par tranche, le prix par type de
 logement et par quartier, les corrélations avec le prix et les doublons. Les
 principaux constats sont les suivants :
 \begin{itemize}
   \item Seule \code{reviews\_per\_month} a des valeurs manquantes parmi les colonnes
         numériques (423 valeurs manquantes sur 4\,804) : 407 de ces annonces n'ont encore
         reçu aucun avis.
-  \item Le prix médian est de 150~\$, le 1\textsuperscript{er} quartile de 100~\$, le
-        3\textsuperscript{e} de 250~\$ et le 99\textsuperscript{e} centile de 995~\$.
-        Le maximum atteint 10\,000~\$ : la distribution est très asymétrique, et la moyenne
-        (222~\$) est tirée vers le haut.
+  \item Le prix moyen est de 222~\$, mais le maximum atteint 10\,000~\$. La
+        répartition par tranche montre que la distribution est très asymétrique : 65\,\%
+        des annonces coûtent moins de 200~\$, et seules 53 annonces (1,1\,\%) coûtent
+        1\,000~\$ ou plus.
   \item Le maximum de \code{minimum\_nights} vaut $10^8$, une valeur aberrante qui fausse
         sa moyenne (20\,824 nuits).
-  \item Le type de logement sépare nettement les prix : 210~\$ de prix médian pour un
-        logement entier, 100~\$ pour une chambre privée et 38~\$ pour une chambre partagée.
+  \item Le type de logement sépare nettement les prix : 289~\$ en moyenne pour un
+        logement entier, 135~\$ pour une chambre privée et 70~\$ pour une chambre partagée.
   \item Les corrélations linéaires avec le prix sont toutes faibles (entre $-0{,}11$ et
         $+0{,}05$), et aucune ligne n'est en double. Le fichier compte 36 quartiers.
 \end{itemize}
 
 \begin{console}
-=== 3. Prix : 25 %, mediane, 75 %, 99 % ===
-100.0, 150.0, 250.0, 995.0
-=== 4. Prix par type de logement ===          === 9. Prix median par type de logement ===
-+---------------+--------+----------+         +---------------+-----------+
-|      room_type|annonces|prix_moyen|         |      room_type|prix_median|
-+---------------+--------+----------+         +---------------+-----------+
-|Entire home/apt|    2763|    289.24|         |Entire home/apt|      210.0|
-|   Private room|    1946|    134.98|         |   Private room|      100.0|
-|    Shared room|      95|     69.93|         |    Shared room|       38.0|
-+---------------+--------+----------+         +---------------+-----------+
+=== 3. Prix par type de logement ===          === 7. Repartition des prix ===
++---------------+--------+----------+         +---------------+-----+
+|      room_type|annonces|prix_moyen|         |tranche        |count|
++---------------+--------+----------+         +---------------+-----+
+|Entire home/apt|    2763|    289.24|         |1) moins de 100|1170 |
+|   Private room|    1946|    134.98|         |2) 100 a 199   |1931 |
+|    Shared room|      95|     69.93|         |3) 200 a 499   |1422 |
++---------------+--------+----------+         |4) 500 a 999   |228  |
+                                              |5) 1000 et plus|53   |
+                                              +---------------+-----+
 \end{console}
 
 \paragraph{Préparation (Q2).} Les transformations demandées sont appliquées dans
@@ -226,8 +226,8 @@ plus élevé du test est de 2\,000~\$. Ces quelques annonces dominent l'erreur e
 l'apprentissage des prix courants.
 
 \paragraph{Second essai : sans les prix extrêmes.} Nous retirons des données
-d'apprentissage les \textbf{31 annonces de plus de 1\,000~\$}, un seuil proche du
-99\textsuperscript{e} centile (995~\$). Seul l'apprentissage est filtré : la validation
+d'apprentissage les \textbf{31 annonces de plus de 1\,000~\$}. Ce seuil correspond à la dernière tranche
+de l'exploration : seules 1,1\,\% des annonces atteignent ce prix. Seul l'apprentissage est filtré : la validation
 et le test restent identiques, ce qui permet de comparer les deux modèles sur les mêmes
 annonces, y compris les plus chères. Le nettoyage du membre B n'est pas modifié.
 
@@ -342,13 +342,6 @@ Shared room & 16 & 51,38 & 62,14 \\
 \bottomrule
 \end{tabular}
 \end{table}
-
-Les variables les plus importantes de la forêt sont le type de logement
-(« Entire home/apt » 0,248 et « Private room » 0,139), le nombre d'avis par mois
-(0,119), la latitude (0,084), le nombre minimal de nuits (0,076) et la disponibilité
-(0,070). Avec les prix extrêmes, le type de logement n'arrivait qu'en septième position :
-une fois ces annonces retirées, le modèle retrouve le facteur que l'exploration avait
-déjà désigné comme le plus discriminant (\autoref{sec:airbnb-exploration}).
 
 \paragraph{Interprétation.} Le modèle fait nettement mieux que la référence sur le
 test (RMSE de 162,0 contre 195,5) et retrouve la hiérarchie des prix selon le type de

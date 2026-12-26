@@ -33,10 +33,9 @@ object AirbnbD {
     // ne sont jamais vus pendant la validation croisée
     val model = crossvalid.fit(apprentissage)
 
-    // RMSE moyenne (3 plis) de chaque combinaison, de la meilleure à la moins bonne
-    paramGrid.zip(model.avgMetrics).sortBy(_._2).foreach { case (params, rmse) =>
-      println(f"RMSE = $rmse%.2f <- " + params.toSeq.map(p => s"${p.param.name}=${p.value}").mkString(", "))
-    }
+    // RMSE moyenne (3 plis) de chaque combinaison de la grille
+    for (i <- 0 until paramGrid.length)
+      println("RMSE = " + model.avgMetrics(i) + " <- " + paramGrid(i))
     val best_model = model.bestModel.asInstanceOf[PipelineModel]
     val best_RF = best_model.stages.last.asInstanceOf[RandomForestRegressionModel]
     println(s"Meilleur modele : numTrees=${best_RF.getNumTrees}, maxDepth=${best_RF.getMaxDepth}, " +
@@ -78,14 +77,6 @@ object AirbnbD {
         round(avg("prediction"), 2).alias("prix_moyen_predit"))
       .sort('annonces.desc).show(false)
 
-    // Importance des variables du meilleur modèle (noms lus dans les métadonnées de "features")
-    val best_RF = best_model.stages.last.asInstanceOf[RandomForestRegressionModel]
-    val attrs = predictions.schema("features").metadata.getMetadata("ml_attr").getMetadata("attrs")
-    val noms = Seq("numeric", "binary").filter(attrs.contains).flatMap(t => attrs.getMetadataArray(t))
-      .map(m => m.getLong("idx").toInt -> m.getString("name")).toMap
-    best_RF.featureImportances.toArray.zipWithIndex.sortBy(-_._1).take(10).foreach { case (imp, i) =>
-      println(f"${noms.getOrElse(i, s"f$i")}%-45s $imp%.4f")
-    }
   }
 
   def main(args: Array[String]): Unit = {
