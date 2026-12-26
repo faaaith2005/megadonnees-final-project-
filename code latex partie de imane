@@ -1,0 +1,254 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern,geometry,graphicx,booktabs,array,xcolor,listings,float,hyperref}
+\geometry{margin=2.2cm}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black}
+
+\lstset{language=Scala,basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single,
+  keywordstyle=\color{blue!70!black}\bfseries,commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{red!60!black},columns=fullflexible,keepspaces=true,showstringspaces=false,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {É}{{\'E}}1 {î}{{\^i}}1 {û}{{\^u}}1}
+
+\newcommand{\capture}[2]{\begin{figure}[H]\centering
+  \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{#1}
+  \caption{#2}\end{figure}}
+\newcommand{\petite}[2]{\begin{figure}[H]\centering
+  \includegraphics[width=0.6\linewidth,height=0.42\textheight,keepaspectratio]{#1}
+  \caption{#2}\end{figure}}
+\newcommand{\codeimg}[2]{\begin{figure}[H]\centering
+  \includegraphics[width=0.92\linewidth,height=0.55\textheight,keepaspectratio]{#1}
+  \caption{#2}\end{figure}}
+\newcommand{\acompleter}[1]{\par\medskip\noindent\fcolorbox{red}{red!5}{\parbox{0.96\linewidth}{\textbf{À compléter :} #1}}\par\medskip}
+
+\graphicspath{{images/}{./}}
+
+\begin{document}
+
+\begin{titlepage}\centering
+  {\Large Université Euromed de Fès\\ EIDIA\par}
+  \vfill
+  {\Huge\bfseries Projet final Apache Spark\par}
+  \vspace{0.6cm}
+  {\Large Rapport technique\par}
+  \vfill
+  \begin{tabular}{ll}
+    \textbf{Réalisé par :} & Hanae TALEBI, Imane MALIKI, Ayman BOUATTANE \\
+    \textbf{Filière :}     & BIG DATA \\
+    \textbf{Encadrant :}   & Pr.\ Mountasser Imadeddine \\
+    \textbf{Année :}       & 2026--2027
+  \end{tabular}
+  \vfill
+\end{titlepage}
+
+\tableofcontents
+
+\chapter*{Introduction}
+\addcontentsline{toc}{chapter}{Introduction}
+Ce rapport présente trois projets réalisés avec Apache Spark en Scala.
+
+\begin{center}
+\begin{tabular}{p{3.6cm}p{6cm}p{5cm}}
+\toprule
+Projet & Problématique & Outils \\
+\midrule
+I. Tournois de tennis & Modéliser les matchs sous forme de graphe et les interroger & GraphX, GraphFrames \\
+II. Prix Airbnb & Estimer le prix de location d'un hébergement & Spark SQL, MLlib \\
+III. Détection d'intrusions & Classer des flux réseau et alerter en temps réel & MLlib, Kafka, Structured Streaming, HDFS \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+L'environnement d'exécution est Spark 3.5.6 (Scala 2.12) en mode local, avec un projet Maven.
+
+%==================================================================
+\chapter{Analyse des tournois de tennis}
+
+\section{Final ATP Tour (GraphX)}
+\subsection{Modélisation du graphe}
+Le tournoi Barclays ATP World Tour 2015 est modélisé par un graphe. Les sommets représentent les 8 joueurs et les arêtes les 15 matchs. Chaque arête va du vainqueur vers le perdant et porte le type de match, les points obtenus et le nombre de confrontations.
+
+\subsection{Code source (questions 1 à 8)}
+La fonction \texttt{vainqueurs} filtre les matchs d'une phase puis additionne les points par vainqueur. Le classement général réunit les points gagnés avec une liste de zéros, afin que les joueurs sans victoire apparaissent aussi.
+\codeimg{code_tennis_donnees}{Code : classes, joueurs, matchs et graphe}
+\codeimg{code_tennis_q3_6}{Code : questions 1 , 2 ,3 ,4 ,5 ,6,7 et 8}
+
+\clearpage
+\subsection{Résultats (questions 1 à 8)}
+\capture{tennis_q1}{Question 1 : détails des matchs}
+\capture{tennis_q2}{Question 2 : résultats des matchs}
+\petite{tennis_q3}{Question 3 : vainqueurs du groupe 1 ,Question 4 : vainqueurs du groupe 2,Question 5 : vainqueurs des demi-finales,Question 6 : vainqueur de la finale}
+Roger Federer domine le groupe 1 et Rafael Nadal le groupe 2, avec 3 points chacun. Novak Djokovic et Roger Federer remportent les demi-finales, puis Djokovic gagne la finale.
+
+\petite{tennis_q7}{Question 7 : total des points par joueur , Question 8 : vainqueur du tournoi}
+Novak Djokovic remporte le tournoi avec 18 points, devant Roger Federer (8 points).
+
+\subsection{Questions 9 à 13}
+\acompleter{confrontations répétées, gagnants et perdants, joueurs sans victoire ou sans défaite, PageRank sur le graphe inversé.}
+
+\section{Données ATP 2020--2022 (GraphFrames)}
+\acompleter{code et résultats des questions 1 à 8.}
+
+%==================================================================
+\chapter{Estimation du prix d'une location Airbnb}
+
+\section{Exploration des données}
+Le fichier CSV est lu avec les options \texttt{header}, \texttt{multiLine} et \texttt{escape}, car certains titres s'étalent sur plusieurs lignes et contiennent des guillemets.
+\subsection{Code source}
+\codeimg{code_airbnb_chargement}{Code : chargement, valeurs manquantes et statistiques , prix, quartiers, corrélations et doublons }
+\codeimg{code_airbnb_tranches}{Code : répartition et prix médian}
+\clearpage
+\subsection{Résultats}
+\capture{airbnb_apercu}{Aperçu des données}
+\capture{airbnb_manquantes}{Valeurs manquantes par colonne}
+\capture{airbnb_stats}{Statistiques, quantiles et prix par type de logement}
+Le prix médian est de 150 et le 99\ieme{} centile de 995. Le maximum de \texttt{minimum\_nights} ($10^8$) est aberrant et fausse sa moyenne.
+\capture{airbnb_quartiers}{Quartiers, corrélations et doublons}
+Les corrélations linéaires avec le prix sont faibles et aucune ligne n'est en double.
+\capture{airbnb_tranches}{Répartition des prix et prix médian par type}
+
+\section{Préparation des données}
+\subsection{Code source}
+\codeimg{code_airbnb_prepare}{Code : préparation des données}
+\subsection{Résultat}
+\capture{airbnb_prepare}{Données préparées}
+Le filtre ajouté retire les prix nuls et les séjours minimaux de plus de 365 nuits. Le jeu passe de 4804 à 4789 lignes.
+
+\section{Modélisation et évaluation (questions 3 à 9)}
+\acompleter{pipeline, découpage 80/20, grille de paramètres, validation croisée, RMSE et prédictions.}
+
+%==================================================================
+\chapter{Détection d'intrusions en temps réel}
+Le système vise à classer des flux réseau du jeu CICIDS2017 et à publier les intrusions détectées.
+
+\section{Job 1 : exploration et préparation}
+Le premier job charge les fichiers CSV de CICIDS2017, explore les données, les nettoie et produit les jeux d'entraînement et de test utilisés par le Job 2.
+
+\subsection{Code source}
+
+\paragraph{Session Spark.} La fonction \texttt{normaliser} uniformise les noms de colonnes (par exemple, \texttt{Flow Bytes/s} devient \texttt{flow\_bytes\_s}). Le mode ANSI est désactivé pour qu'une valeur illisible devienne \texttt{null} au lieu d'arrêter le traitement.
+\codeimg{code_job1_session}{Code : imports et session Spark}
+
+\paragraph{Chargement.} Les fichiers sont lus depuis \texttt{data/cicids}. La colonne \texttt{Fwd Header Length}, présente deux fois, n'est conservée qu'une fois, puis les lignes sans étiquette sont écartées.
+\codeimg{code_job1_chargement}{Code : chargement et exploration}
+
+\paragraph{Variables et classes.} Les identifiants des flux sont gardés pour les alertes mais exclus de l'apprentissage. La distribution des classes permet de mesurer le déséquilibre.
+\codeimg{code_job1_distribution}{Code : variables et distribution des classes}
+\codeimg{code_job1_categories}{Code : catégories d'événements}
+
+\paragraph{Nettoyage.} Chaque événement reçoit un identifiant unique (\texttt{event\_id}, empreinte SHA-256). Les variables sont converties en nombres, puis les lignes avec une valeur manquante, infinie ou une durée négative sont supprimées, ainsi que les doublons.
+\codeimg{code_job1_nettoyage}{Code : nettoyage}
+
+\IfFileExists{images/code_job1_encodage.png}{%
+\paragraph{Encodage.} La variable \texttt{protocol} est encodée et la cible est indexée.
+\codeimg{code_job1_encodage}{Code : encodage des variables}}{%
+\acompleter{capture du code de la partie 6 (encodage de \texttt{protocol} et de \texttt{label}), à enregistrer sous \texttt{images/code\_job1\_encodage.png}.}}
+
+\paragraph{Préparation pour l'apprentissage.} Les colonnes constantes sont retirées et les variables retenues sont réunies dans un seul vecteur avec \texttt{VectorAssembler}.
+\codeimg{code_job1_preparation}{Code : préparation pour l'apprentissage}
+
+\paragraph{Découpage.} La séparation 80/20 est faite classe par classe, afin que chaque type d'attaque soit représenté dans les deux jeux. Les résultats sont enregistrés au format Parquet.
+\codeimg{code_job1_split}{Code : séparation entraînement et test}
+
+\clearpage
+\subsection{Résultats : chargement et structure}
+Le jeu brut compte 3\,119\,345 lignes et 84 colonnes (après suppression de la colonne répétée), dont 2\,830\,743 lignes non vides. La cible est \texttt{label}. Toutes les colonnes sont d'abord lues comme des chaînes de caractères, d'où leur conversion lors du nettoyage.
+\capture{job1_schema}{Chargement et structure du jeu de données (extrait)}
+
+\begin{figure}[H]\centering
+  \includegraphics[width=0.32\linewidth]{job1_apercu1}\hfill
+  \includegraphics[width=0.32\linewidth]{job1_apercu2}\hfill
+  \includegraphics[width=0.32\linewidth]{job1_apercu3}
+  \caption{Aperçu du premier enregistrement (extraits)}
+\end{figure}
+
+\subsection{Résultats : distribution des classes}
+La classe BENIGN représente 80,30\,\% des flux. Le jeu contient 15 catégories : un trafic normal et 14 types d'attaques.
+\capture{job1_distribution}{Distribution des classes}
+\petite{job1_categories}{Les 15 catégories d'événements}
+Le déséquilibre atteint 206\,645 pour 1 entre BENIGN et Heartbleed, qui ne compte que 11 flux. L'accuracy seule ne suffira donc pas pour évaluer les modèles.
+
+\subsection{Résultats : nettoyage}
+\capture{job1_nettoyage}{Résultat du nettoyage}
+Le nettoyage retire 2\,982 lignes non exploitables puis 306\,840 doublons. Il reste 2\,520\,921 lignes. La réduction est marquée pour PortScan, qui passe de 158\,930 à 90\,694 flux.
+
+\subsection{Résultats : encodage et découpage}
+La variable \texttt{protocol} est la seule variable catégorielle. Ses trois valeurs (6 pour TCP, 17 pour UDP et 0) sont indexées puis encodées en \textit{one-hot} sur deux positions.
+\capture{job1_protocol}{Encodage de la variable \texttt{protocol}}
+\petite{job1_labels}{Indexation de la variable cible}
+Sur les 78 variables descriptives, huit colonnes constantes sont supprimées, ce qui laisse 70 variables. Le vecteur \texttt{features} est de taille 71, car \texttt{protocol} occupe deux positions.
+\capture{job1_split}{Variables retenues et découpage}
+On obtient 2\,017\,305 lignes d'entraînement et 503\,616 lignes de test.
+
+\section{Job 2 : entraînement des modèles}
+L'entraînement utilise 5\,\% des données, les classes de moins de 5\,000 lignes étant gardées en entier, soit 118\,867 lignes. Une part de 20\,\% sert de validation.
+
+Chaque classe reçoit le poids $w_c=\sqrt{n_{\max}/n_c}$. La racine carrée limite les faux positifs.
+
+\subsection{Code source}
+\codeimg{code_job2_poids}{Code : paramètres et pondération des classes}
+\codeimg{code_job2_evaluer1}{Code : fonction d'évaluation (1)}
+\codeimg{code_job2_evaluer2}{Code : fonction d'évaluation (2)}
+\codeimg{code_job2_main}{Code : session, chargement et échantillonnage}
+\codeimg{code_job2_categorielles}{Code : variables catégorielles}
+\codeimg{code_job2_assemblage}{Code : assemblage et normalisation}
+\codeimg{code_job2_pipeline}{Code : pipeline MLlib}
+\codeimg{code_job2_modeles}{Code : entraînement des trois modèles}
+\codeimg{code_job2_selection}{Code : sélection, test et sauvegarde}
+\codeimg{code_job2_importances}{Code : importance des variables et sauvegarde du rapport}
+\clearpage
+\subsection{Résultats : pipeline}
+\capture{job2_pipeline}{Variables, classes et étapes du pipeline}
+
+\subsection{Résultats en validation}
+\capture{job2_lr}{Logistic Regression}
+\capture{job2_dt}{Decision Tree}
+\capture{job2_rf}{Random Forest}
+
+\begin{table}[H]\centering
+\begin{tabular}{lccc}
+\toprule
+Mesure & Logistic Regression & Decision Tree & Random Forest \\
+\midrule
+Accuracy & 0,9026 & 0,9762 & \textbf{0,9879} \\
+Précision pondérée & 0,9183 & 0,9819 & \textbf{0,9907} \\
+Rappel pondéré & 0,9026 & 0,9762 & \textbf{0,9879} \\
+F1 pondéré & 0,9052 & 0,9761 & \textbf{0,9866} \\
+Macro F1 & 0,6503 & 0,7942 & \textbf{0,8208} \\
+Taux de faux positifs & 0,1013 & 0,0215 & \textbf{0,0083} \\
+\bottomrule
+\end{tabular}
+\caption{Comparaison des trois modèles}
+\end{table}
+
+\subsection{Sélection du modèle}
+\capture{job2_comparaison}{Comparaison et sélection}
+Random Forest est retenu : il obtient le meilleur macro F1 et le plus faible taux de faux positifs. Il détecte cependant mal les attaques XSS (rappel de 0,0275) et les injections SQL (rappel nul). Heartbleed est absent de la validation.
+
+\subsection{Évaluation finale}
+\acompleter{métriques et matrice de confusion sur le test, 15 variables les plus importantes.}
+
+\section{Jobs 3 à 6 : ingestion, détection et supervision}
+\acompleter{producteur Kafka (topic \texttt{network-events}), détection avec Structured Streaming, alertes (topic \texttt{intrusion-alerts}) et stockage HDFS, agrégations par fenêtre de 10 secondes.}
+
+%==================================================================
+\chapter*{Limites et conclusion}
+\addcontentsline{toc}{chapter}{Limites et conclusion}
+Les parties documentées montrent qu'un Random Forest classe la plupart des familles d'attaques avec un F1 supérieur à 0,85 en validation. Quatre limites sont à retenir.
+\begin{itemize}
+  \item L'entraînement porte sur 5\,\% des données d'entraînement.
+  \item Les classes très rares restent mal détectées ou peu mesurables.
+  \item Le découpage des flux est aléatoire et non temporel, ce qui peut rendre les scores optimistes.
+  \item Les corrélations faibles suggèrent, sans le prouver, qu'un modèle non linéaire conviendrait mieux au prix Airbnb.
+\end{itemize}
+
+\appendix
+\chapter{Matrices de confusion (validation)}
+\capture{job2_cm_lr2}{Logistic Regression (extrait 1)}
+\capture{job2_cm_lr3}{Logistic Regression (extrait 2)}
+\capture{job2_cm_dt1}{Decision Tree (extrait 1)}
+\capture{job2_cm_dt2}{Decision Tree (extrait 2)}
+\capture{job2_cm_rf}{Random Forest (extrait)}
+
+\end{document}
