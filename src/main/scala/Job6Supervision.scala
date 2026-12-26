@@ -7,9 +7,10 @@ object Job6Supervision {
   val TRIGGER = sys.env.getOrElse("TRIGGER", "10 seconds")
 
   // Récepteur memory : le résultat est une table interrogeable avec spark.sql par son queryName
+  // Pas de checkpoint : la table memory est perdue à l'arrêt, elle est recalculée depuis le début
+  // du topic à chaque lancement (le récepteur memory ne permet pas la reprise d'un checkpoint)
   def toMemorySink(df: DataFrame, name: String, mode: String): StreamingQuery = {
     val SQ = df.writeStream.outputMode(mode).format("memory").queryName(name)
-      .option("checkpointLocation", s"${Job5Alertes.BASE}/checkpoints/job6/$name")
       .trigger(Trigger.ProcessingTime(TRIGGER))
       .start()
     return SQ
