@@ -31,8 +31,7 @@ object TennisC {
       col("match_id")
     )
 
-  // Q2 : le graphe (réutilisable par le membre D)
-  // Q2 : le graphe, en gardant aussi les joueurs absents du fichier des joueurs
+  // Q2 : le graphe (réutilisable par le membre D), en gardant aussi les joueurs absents du fichier des joueurs
   def construireGraphe(spark: SparkSession): GraphFrame = {
     val aretes = matchs(spark)
     val connus = joueurs(spark)

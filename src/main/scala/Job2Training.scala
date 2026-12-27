@@ -6,20 +6,21 @@ import org.apache.spark.sql.functions._
 
 object Job2Training {
 
-  // part du train utilisée : 0.05 pour un essai rapide, 1.0 pour le modèle final
-  val Fraction = 1
+  // part du train utilisée : 0.05 (5 %) pour le modèle présenté dans le rapport, 1.0 pour tout le train
+  val Fraction = 0.05
   val Seed = 42L
   val rapport = new StringBuilder
 
   def noter(s: String): Unit = { println(s); rapport.append(s).append("\n") }
   def titre(t: String): Unit = noter(s"\n========== $t ==========")
 
-  // poids plus fort pour les classes rares (racine carrée pour limiter les faux positifs)
+  // poids plus fort pour les classes rares : poids = racine(effectif de la plus grande classe / effectif
+  // de la classe) ; la racine carrée limite les faux positifs
   def ponderer(df: DataFrame): DataFrame = {
-    val effectifs = df.groupBy("label").count().collect().map(r => r.getString(0) -> r.getLong(1))
-    val maximum = effectifs.map(_._2).max.toDouble
-    val poids = typedLit(effectifs.map { case (l, n) => l -> math.sqrt(maximum / n) }.toMap)
-    df.withColumn("poids", poids(col("label")))
+    val effectifs = df.groupBy("label").count()
+    val maximum = effectifs.agg(max("count")).first().getLong(0).toDouble
+    val poids = effectifs.withColumn("poids", sqrt(lit(maximum) / col("count"))).select("label", "poids")
+    df.join(poids, "label")
   }
 
   // affiche les métriques et renvoie (macro F1, taux de faux positifs)
@@ -129,8 +130,8 @@ object Job2Training {
     titre("7. Comparaison et selection")
     scores.foreach { case (nom, _, (f1, fp)) =>
       noter(f"$nom%-22s macro F1 = $f1%.4f   faux positifs = $fp%.4f") }
-    // meilleur macro F1 ; à égalité, le moins de faux positifs
-    val (meilleur, algo, _) = scores.maxBy { case (_, _, (f1, fp)) => (f1, -fp) }
+    // le modèle retenu est celui qui a le meilleur macro F1
+    val (meilleur, algo, _) = scores.maxBy(s => s._3._1)
     noter(s"Modele retenu : $meilleur")
 
     // ---------------------------------------------------------------
@@ -140,18 +141,6 @@ object Job2Training {
     // on recharge le modèle pour vérifier qu'il est bien utilisable
     val recharge = PipelineModel.load("sortie/modele")
     evaluer(s"$meilleur (test)", recharge.transform(test))
-
-    // variables les plus utiles, pour les arbres
-    recharge.stages(4) match {
-      case m: RandomForestClassificationModel => importances(m.featureImportances.toArray)
-      case m: DecisionTreeClassificationModel => importances(m.featureImportances.toArray)
-      case _ =>
-    }
-    def importances(valeurs: Array[Double]): Unit = {
-      val noms = numeriques ++ Array.tabulate(valeurs.length - numeriques.length)(i => s"protocol_$i")
-      noter("\n15 variables les plus importantes :")
-      noms.zip(valeurs).sortBy(-_._2).take(15).foreach { case (n, v) => noter(f"  $n%-32s $v%.4f") }
-    }
 
     java.nio.file.Files.write(java.nio.file.Paths.get("sortie/rapport_modeles.txt"),
       rapport.toString.getBytes("UTF-8"))

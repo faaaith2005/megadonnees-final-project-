@@ -1,0 +1,184 @@
+% ======================================================================
+%  preamble.tex — mise en page du rapport (identité UEMF / EIDIA)
+% ======================================================================
+
+% ---- Encodage, polices et langue --------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\addto\captionsfrench{%
+  \renewcommand{\tablename}{Tableau}%
+  \renewcommand{\listtablename}{Liste des tableaux}%
+  \renewcommand{\listfigurename}{Liste des figures}}
+\usepackage{textcomp}
+
+% ---- Mise en page -------------------------------------------------------
+\usepackage[a4paper,left=2.6cm,right=2.4cm,top=2.6cm,bottom=2.6cm]{geometry}
+\linespread{1.15}
+\setlength{\emergencystretch}{3em}
+
+% ---- Graphiques et couleurs ----------------------------------------------
+\usepackage{graphicx}
+\graphicspath{{figures/}{figures/logos/}}
+\usepackage[table]{xcolor}
+\usepackage{float}
+\usepackage{caption}
+\captionsetup{font=small,labelfont={bf,color=uemfnavy}}
+
+\definecolor{uemfblue}{rgb}{0.180,0.459,0.714}
+\definecolor{uemfnavy}{rgb}{0.122,0.220,0.392}
+\definecolor{uemfteal}{rgb}{0.106,0.431,0.478}
+\definecolor{softgrey}{rgb}{0.353,0.353,0.353}
+\definecolor{rulegrey}{rgb}{0.718,0.718,0.718}
+\definecolor{lessonbg}{rgb}{0.930,0.965,0.970}
+
+% ---- Tableaux -----------------------------------------------------------
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{booktabs}
+\renewcommand{\arraystretch}{1.25}
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+
+% ---- Mathématiques et schémas ---------------------------------------------
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+% ---- Code et sorties console (cadres colorés) ------------------------------
+\usepackage{listings}
+% Scala : cadre ambre, fond bleu pâle
+\definecolor{scalaframe}{rgb}{0.82,0.60,0.00}
+\definecolor{scalabg}{rgb}{0.93,0.95,1.00}
+% Sortie console : cadre noir, fond gris clair
+\definecolor{consframe}{rgb}{0.00,0.00,0.00}
+\definecolor{consbg}{rgb}{0.95,0.95,0.95}
+% Commandes shell : cadre vert, fond vert pâle
+\definecolor{shframe}{rgb}{0.10,0.45,0.25}
+\definecolor{shbg}{rgb}{0.93,0.98,0.94}
+
+\lstdefinelanguage{Scala}{
+  morekeywords={abstract,case,catch,class,def,do,else,extends,false,final,finally,
+    for,if,implicit,import,match,new,null,object,override,package,private,protected,
+    return,sealed,super,this,throw,trait,try,true,type,val,var,while,with,yield},
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]",
+}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  breakatwhitespace=false,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  upquote=true,
+  aboveskip=8pt,
+  belowskip=8pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  framesep=5pt,
+  rulesep=0pt,
+  literate={é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {à}{{\`a}}1 {â}{{\^a}}1
+           {É}{{\'E}}1 {î}{{\^i}}1 {ï}{{\"i}}1 {ô}{{\^o}}1 {û}{{\^u}}1
+           {ù}{{\`u}}1 {ç}{{\c c}}1 {œ}{{\oe}}1 {«}{{\guillemotleft}}1
+           {»}{{\guillemotright}}1 {−}{{-}}1 {→}{{$\rightarrow$}}1
+           {²}{{\textsuperscript{2}}}1 {’}{{'}}1,
+}
+\lstdefinestyle{scala}{
+  language=Scala,
+  frame=single, rulecolor=\color{scalaframe}, backgroundcolor=\color{scalabg},
+  keywordstyle=\color{blue!70!black}\bfseries,
+  commentstyle=\color{green!40!black}\itshape,
+  stringstyle=\color{red!60!black},
+}
+\lstdefinestyle{console}{
+  frame=single, rulecolor=\color{consframe}, backgroundcolor=\color{consbg},
+  basicstyle=\ttfamily\scriptsize,
+}
+\lstdefinestyle{shell}{
+  frame=single, rulecolor=\color{shframe}, backgroundcolor=\color{shbg},
+}
+% Les blocs restent entiers (pas de coupure en bas de page) : ils sont tous courts
+\lstnewenvironment{scala}[1][]{\lstset{style=scala,#1}\endgraf\noindent\minipage{\linewidth}}{\endminipage\endgraf}
+\lstnewenvironment{console}[1][]{\lstset{style=console,#1}\endgraf\noindent\minipage{\linewidth}}{\endminipage\endgraf}
+\lstnewenvironment{shell}[1][]{\lstset{style=shell,#1}\endgraf\noindent\minipage{\linewidth}}{\endminipage\endgraf}
+
+% ---- En-têtes et pieds de page ------------------------------------------
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\setlength{\headheight}{15pt}
+\fancypagestyle{body}{%
+  \fancyhf{}\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0.4pt}%
+  \fancyhead[L]{\small\nouppercase{\leftmark}}%
+  \fancyhead[R]{\small\textcolor{uemfnavy}{UEMF --- EIDIA}}%
+  \fancyfoot[L]{\small\textcolor{softgrey}{Projet final Apache Spark}}%
+  \fancyfoot[C]{\small\thepage}%
+  \fancyfoot[R]{\small\textcolor{softgrey}{2026--2027}}}
+\fancypagestyle{plain}{%
+  \fancyhf{}\renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0.4pt}%
+  \fancyhead[R]{\small\textcolor{uemfnavy}{UEMF --- EIDIA}}%
+  \fancyfoot[L]{\small\textcolor{softgrey}{Projet final Apache Spark}}%
+  \fancyfoot[C]{\small\thepage}%
+  \fancyfoot[R]{\small\textcolor{softgrey}{2026--2027}}}
+
+% ---- Titres de chapitres colorés ------------------------------------------
+\makeatletter
+\def\@makechapterhead#1{%
+  \vspace*{6\p@}%
+  {\parindent\z@\raggedright\normalfont
+    {\color{uemfteal}\large\bfseries \@chapapp\space\thechapter}%
+    \par\nobreak\vskip 6\p@
+    {\color{uemfnavy}\Huge\bfseries #1}\par\nobreak
+    \vskip 6\p@{\color{rulegrey}\hrule height 1pt}\vskip 26\p@}}
+\def\@makeschapterhead#1{%
+  \vspace*{6\p@}%
+  {\parindent\z@\raggedright\normalfont
+    {\color{uemfnavy}\Huge\bfseries #1}\par\nobreak
+    \vskip 6\p@{\color{rulegrey}\hrule height 1pt}\vskip 26\p@}}
+\makeatother
+
+% ---- Liens -------------------------------------------------------------------
+\usepackage[hidelinks,breaklinks]{hyperref}
+\makeatletter\g@addto@macro{\UrlBreaks}{\do\-\do\_}\makeatother
+\hypersetup{
+  colorlinks=true,
+  linkcolor=uemfnavy,
+  citecolor=uemfteal,
+  urlcolor=uemfblue,
+  pdftitle={Projet final Apache Spark --- Rapport technique},
+  pdfauthor={Imane MALIKI, Jade-Dine Atanda ALABI, Hanae TALEBI, Ayman BOUATTANE},
+}
+\pdfstringdefDisableCommands{\let\code\@firstofone\let\membre\@firstofone}
+
+% ---- Petites commandes ---------------------------------------------------------
+\DeclareRobustCommand{\codeus}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\texttt{\small\begingroup\let\_\codeus #1\endgroup}}
+\newcommand{\fpath}[1]{{\footnotesize\nolinkurl{#1}}}
+\newcommand{\depot}{\url{https://github.com/faaaith2005/megadonnees-final-project-}}
+
+% Étiquette de membre placée après un titre de section
+\newcommand{\membre}[1]{%
+  \par\vspace{-4pt}\noindent{\small\textcolor{uemfteal}{\textbf{Réalisé par :}~#1}}\par\vspace{6pt}}
+
+% Encadré de remarque (comme les « leçons » du rapport PFA)
+\newcommand{\remarque}[2][Remarque]{%
+  \par\vspace{9pt}\begingroup
+  \setlength{\fboxsep}{8pt}\setlength{\fboxrule}{0.9pt}%
+  \noindent\fcolorbox{uemfteal}{lessonbg}{%
+    \begin{minipage}{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}
+      \small\textbf{\textcolor{uemfteal}{#1.}}\hspace{0.4em}#2
+    \end{minipage}}%
+  \endgroup\par\vspace{9pt}}
+
+% Capture d'écran centrée
+\newcommand{\capture}[3][0.95]{%
+  \begin{figure}[H]\centering
+  \includegraphics[width=#1\linewidth,height=0.42\textheight,keepaspectratio]{#2}
+  \caption{#3}\end{figure}}

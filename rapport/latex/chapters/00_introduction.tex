@@ -1,0 +1,113 @@
+% ======================================================================
+%  Introduction
+% ======================================================================
+\chapter*{Introduction générale}
+\addcontentsline{toc}{chapter}{Introduction générale}
+\markboth{Introduction générale}{Introduction générale}
+
+Ce rapport présente le projet final du module \emph{Méga données II}. Le sujet
+comporte trois projets indépendants, qui couvrent les principales bibliothèques
+d'Apache Spark : le traitement de graphes, l'apprentissage automatique et le
+traitement de flux en temps réel (\autoref{tab:projets}).
+
+\begin{table}[H]\centering
+\caption{Les trois projets du sujet}\label{tab:projets}
+\begin{tabularx}{\linewidth}{L{3.6cm}XL{4.4cm}}
+\toprule
+\textbf{Projet} & \textbf{Problématique} & \textbf{Outils Spark} \\
+\midrule
+I. Tournois de tennis & Modéliser les matchs sous forme de graphe (vainqueur $\rightarrow$ perdant) et l'interroger & GraphX, GraphFrames \\
+II. Prix Airbnb & Estimer le prix de location d'un logement à partir de ses caractéristiques & Spark SQL, MLlib \\
+III. Détection d'intrusions & Classer des flux réseau, publier les alertes et superviser le trafic en temps réel & MLlib, Kafka, Structured Streaming, HDFS \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Organisation du groupe}
+
+Le travail a été découpé en quatre parties, A, B, C et D. Chaque projet est partagé
+entre les quatre membres, dans l'ordre des questions : chaque membre réutilise les
+fonctions livrées par le précédent (par exemple, le graphe GraphFrames du membre C ou
+le pipeline Airbnb du membre B). Chaque section du rapport indique qui l'a réalisée.
+Le \autoref{tab:membres} donne la répartition, et chaque fichier Scala porte la lettre
+de son auteur (\code{TennisA}, \code{AirbnbB}, \code{TennisC}, \code{Job5Alertes} pour D, etc.).
+
+\begin{table}[H]\centering
+\caption{Membres du groupe et répartition du travail}\label{tab:membres}
+\small
+\begin{tabularx}{\linewidth}{L{1.6cm}L{3.3cm}X}
+\toprule
+\textbf{Membre} & \textbf{Nom} & \textbf{Parties réalisées} \\
+\midrule
+A & Imane MALIKI & Tennis I.1 (Q1--Q8) ; Airbnb Q1--Q2 (exploration, préparation) ; IDS Job 1 (préparation) et Job 2 (entraînement des modèles) \\
+B & Jade-Dine Atanda ALABI & Tennis I.1 (Q9--Q13) ; Airbnb Q3--Q4 (algorithme, pipeline) ; IDS : environnement Kafka et HDFS, Job 3 (producteur Kafka) \\
+C & Hanae TALEBI & Tennis I.2 (Q1--Q3, graphe GraphFrames) ; Airbnb Q5--Q6 (découpage) ; IDS Job 4 (détection en streaming) \\
+D & Ayman BOUATTANE & Tennis I.2 (Q4--Q8) ; Airbnb Q7--Q9 (grille, validation croisée, prédictions) ; IDS Job 5 (alertes Kafka et HDFS) et Job 6 (supervision) ; fusion finale et rapport \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]\centering
+\caption{Comptes GitHub des membres}\label{tab:github}
+\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Membre} & \textbf{Nom} & \textbf{Compte GitHub} \\
+\midrule
+A & Imane MALIKI & \url{https://github.com/faaaith2005} \\
+B & Jade-Dine Atanda ALABI & \url{https://github.com/Chen729689OUGK} \\
+C & Hanae TALEBI & \url{https://github.com/hanaetlb} \\
+D & Ayman BOUATTANE & \url{https://github.com/Ayman-Bouattane} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section*{Dépôt du projet}
+
+Tout le code, le modèle entraîné et ce rapport se trouvent dans le dépôt GitHub du
+groupe : \depot. Chaque membre a travaillé sur sa propre branche (\code{membre-b},
+\code{membre-c}, \code{membre-d}), fusionnée ensuite dans \code{main} par une
+\emph{pull request}. Le dépôt est organisé comme suit :
+
+\begin{console}
+megadonnees-final-project-/
+|-- pom.xml                  projet Maven (Spark 3.5.6, Scala 2.12.18, GraphFrames 0.9.3)
+|-- README.md                présentation, répartition et commandes de lancement
+|-- src/main/scala/          code source, un fichier par partie et par membre
+|   |-- TennisA.scala  TennisB.scala  TennisC.scala  TennisD.scala
+|   |-- AirbnbA.scala  AirbnbB.scala  AirbnbC.scala  AirbnbD.scala
+|   |-- Job1Preparation.scala  Job2Training.scala      (membre A)
+|   |-- Job3Producer.scala                             (membre B)
+|   |-- Job4Streaming.scala                            (membre C)
+|   |-- Job5Alertes.scala  Job6Supervision.scala       (membre D)
+|   `-- Test.scala           test d'écriture de l'environnement Spark
+|-- modele_final/            modèle de détection (PipelineModel) et features.txt
+|-- scripts/                 setup_kafka_hdfs.sh (B), lancer_job5_job6.sh (D)
+|-- sortie.txt               lien vers le jeu de test préparé (sortie/test)
+`-- rapport/
+    |-- Rapport_final.pdf    ce rapport
+    |-- latex/               sources LaTeX et figures du rapport
+    `-- membres/A ... D/     rapports individuels d'origine de chaque membre
+\end{console}
+
+Les données ne sont pas versionnées, car elles dépassent la taille permise par
+GitHub. Les fichiers du sujet (tennis et Airbnb) sont placés dans \fpath{datasource/},
+le jeu CICIDS2017 dans \fpath{datasource/cicids/}, et le jeu de test préparé par le
+Job 1 (\fpath{sortie/test}, 114,5 Mo) est partagé par le lien de \fpath{sortie.txt}.
+
+\section*{Environnement d'exécution}
+
+Tous les programmes tournent en mode local (\code{master("local[*]")}) avec
+\textbf{Apache Spark 3.5.6} et \textbf{Scala 2.12.18}, sur \textbf{Java 17}, dans un
+projet \textbf{Maven}. GraphFrames est en version 0.9.3. Pour le projet III, Kafka
+(un broker, \code{localhost:9092}) et HDFS 3.3.6 (un NameNode et un DataNode,
+\code{hdfs://localhost:9000}) tournent sur la même machine. Les commandes de
+lancement sont données en \autoref{annexe:lancement}.
+
+\section*{Plan du rapport}
+
+Le \autoref{chap:tennis} traite les tournois de tennis, le \autoref{chap:airbnb} le
+prix des locations Airbnb et le \autoref{chap:ids} le système de détection
+d'intrusions. La conclusion reprend les résultats, les difficultés rencontrées et
+les limites du travail. Les annexes donnent les commandes de lancement et les
+matrices de confusion du Job 2.

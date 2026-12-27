@@ -1,0 +1,406 @@
+% ======================================================================
+%  Chapitre 1 — Analyse des tournois de tennis
+% ======================================================================
+\chapter{Analyse des tournois de tennis}\label{chap:tennis}
+
+Dans les deux parties de ce projet, un tournoi est représenté par un graphe orienté.
+Les sommets sont les joueurs. Chaque arête est un match, orientée du vainqueur
+(source) vers le perdant (destination). Avec ce choix, le nombre de victoires d'un
+joueur est son degré sortant et le nombre de défaites son degré entrant. La
+partie I.1 utilise GraphX (RDD) sur un petit tournoi décrit dans le sujet. La partie
+I.2 utilise GraphFrames (DataFrames) sur les vraies données de l'ATP de 2020 à 2022.
+
+% ----------------------------------------------------------------------
+\section{Final ATP Tour 2015 avec GraphX}
+
+\subsection{Modélisation du graphe et questions 1 à 8}
+\membre{Imane MALIKI (membre A) --- \code{TennisA.scala}}
+
+Le tournoi Barclays ATP World Tour 2015 compte 8 joueurs et 15 matchs : 12 matchs de
+poule (groupes G1 et G2), 2 demi-finales (S) et la finale (F). Les deux classes de
+propriétés sont celles du sujet : \code{Player(name, country)} pour les sommets et
+\code{Match(matchType, points, head2HeadCount)} pour les arêtes. Un match de poule
+rapporte 1 point au vainqueur, une demi-finale 5 points et la finale 11 points.
+
+Une seule fonction, \code{vainqueurs}, répond aux questions 3 à 6. Elle filtre les
+triplets du graphe sur un type de match, additionne les points par vainqueur avec
+\code{reduceByKey} et trie le résultat.
+
+\begin{scala}
+def vainqueurs(groupe: String): Array[(String, Int)] =
+  graph.triplets
+    .filter(t => t.attr.matchType == groupe)
+    .map(t => (t.srcAttr.name, t.attr.points))
+    .reduceByKey(_ + _)
+    .sortBy(x => x._2, ascending = false)
+    .collect()
+\end{scala}
+
+Pour le classement général (Q7), les points gagnés sont réunis avec une liste où
+chaque joueur vaut 0 (\code{union}). Les joueurs sans victoire apparaissent ainsi
+avec 0 point au lieu de disparaître du classement.
+
+\begin{scala}
+// points gagnés, puis tous les joueurs à 0
+val gains = graph.triplets.map(t => (t.srcAttr.name, t.attr.points))
+val zeros = graph.vertices.map(v => (v._2.name, 0))
+val classement = gains.union(zeros).reduceByKey(_ + _)
+  .sortBy(x => x._2, ascending = false).collect()
+\end{scala}
+
+\begin{console}
+=== Q3 : Groupe 1 ===          === Q5 : Demi-finales ===      === Q7 : Total des points ===
+Roger Federer : 3 points       Novak Djokovic : 5 points      Novak Djokovic : 18 points
+Novak Djokovic : 2 points      Roger Federer : 5 points       Roger Federer : 8 points
+Kei Nishikori : 1 points                                      Rafael Nadal : 3 points
+=== Q4 : Groupe 2 ===          === Q6 : Finale ===            Stan Wawrinka : 2 points
+Rafael Nadal : 3 points        Novak Djokovic : 11 points     Kei Nishikori : 1 points
+Stan Wawrinka : 2 points                                      Andy Murray : 1 points
+Andy Murray : 1 points         === Q8 : Vainqueur ===         Tomas Berdych : 0 points
+                               Novak Djokovic : 18 points     David Ferrer : 0 points
+\end{console}
+
+Roger Federer remporte le groupe 1 et Rafael Nadal le groupe 2, avec 3 points chacun.
+Novak Djokovic et Roger Federer gagnent les demi-finales, puis Djokovic gagne la
+finale. Djokovic remporte donc le tournoi avec 18 points, devant Federer (8 points).
+Les questions 1 et 2 parcourent simplement les triplets : par exemple
+« Novak Djokovic a battu Roger Federer lors du match F ».
+
+\subsection{Questions 9 à 13 : confrontations, bilans et PageRank}
+\membre{Jade-Dine Atanda ALABI (membre B) --- \code{TennisB.scala}}
+
+\paragraph{Q9 --- Confrontations multiples.} Pour compter les matchs entre deux
+joueurs quel que soit le vainqueur, chaque paire de noms est d'abord rangée par
+ordre alphabétique, puis les \code{head2HeadCount} sont additionnés par paire.
+
+\begin{scala}
+val confrontations = graph.triplets.map { t =>
+    val pair = if (t.srcAttr.name < t.dstAttr.name) (t.srcAttr.name, t.dstAttr.name)
+               else (t.dstAttr.name, t.srcAttr.name)
+    (pair, t.attr.head2HeadCount)
+  }
+  .reduceByKey(_ + _)
+  .filter(_._2 > 1)
+\end{scala}
+
+Seule une paire s'est rencontrée deux fois : « Novak Djokovic et Roger Federer ont
+joué 2 fois », en poule (victoire de Federer) puis en finale (victoire de Djokovic).
+
+\paragraph{Q10 à Q12 --- Victoires et défaites.} Les degrés du graphe répondent
+directement : \code{outDegrees} compte les victoires et \code{inDegrees} les
+défaites. Une jointure (\code{join}) avec les sommets donne les joueurs ayant au
+moins une victoire ou une défaite. Une jointure externe (\code{leftOuterJoin}) suivie
+d'un filtre sur l'absence de degré donne ceux qui n'en ont aucune.
+
+\begin{itemize}
+  \item Au moins une victoire : Djokovic, Federer, Nadal, Wawrinka, Nishikori et Murray.
+  \item Au moins une défaite : les 8 joueurs.
+  \item Au moins une victoire et une défaite : les 6 joueurs de la première liste.
+  \item Aucune victoire (Q11) : Tomas Berdych et David Ferrer.
+  \item Aucune défaite (Q12) : aucun joueur, car même Djokovic a perdu en poule contre Federer.
+\end{itemize}
+
+\paragraph{Q13 --- Joueurs les plus importants.} Comme l'indique l'astuce du sujet,
+le graphe est inversé avec \code{graph.reverse} : le perdant pointe alors vers le
+vainqueur, et l'importance « remonte » vers les joueurs qui gagnent. PageRank est
+ensuite lancé jusqu'à convergence (tolérance 0,0001).
+
+\begin{scala}
+val ranks = graph.reverse.pageRank(0.0001).vertices
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Les trois joueurs les plus importants selon PageRank (finale ATP 2015)}\label{tab:pr2015}
+\begin{tabular}{clcc}
+\toprule
+\textbf{Rang} & \textbf{Joueur} & \textbf{PageRank} & \textbf{Victoires} \\
+\midrule
+1 & Novak Djokovic (SRB) & 3,3831 & 4 \\
+2 & Roger Federer (SUI) & 3,2665 & 4 \\
+3 & Rafael Nadal (ESP) & 0,3909 & 3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\remarque[Observation]{Le nombre de victoires place Djokovic et Federer à égalité
+(4 victoires). PageRank les départage, car il tient compte de la valeur des
+adversaires battus : Djokovic a battu Federer en finale et Nadal en demi-finale.
+L'écart avec Nadal est très grand (0,39 contre 3,27). Djokovic et Federer se sont
+battus mutuellement, ce qui forme le seul cycle du graphe inversé : l'importance
+circule entre eux deux et s'y accumule. Nadal, lui, n'a battu que des joueurs du
+groupe 2, qui ont eux-mêmes peu d'importance.}
+
+% ----------------------------------------------------------------------
+\section{ATP World Tour 2020--2022 avec GraphFrames}
+
+\subsection{Questions 1 à 3 : DataFrames, graphe et résultats d'un tournoi}
+\membre{Hanae TALEBI (membre C) --- \code{TennisC.scala}}
+
+\paragraph{Q1 --- DataFrames des joueurs et des matchs.} GraphFrames impose les noms
+des colonnes : \code{id} pour les sommets, \code{src} et \code{dst} pour les arêtes.
+Le vainqueur (\code{winner\_id}) devient donc la source et le perdant
+(\code{loser\_id}) la destination. Les dates du fichier (\code{1987.05.22}) sont
+converties au format \code{yyyy-MM-dd} avec \code{to\_date}.
+
+\begin{scala}
+def joueurs(spark: SparkSession): DataFrame =
+  lire(spark, "player_overviews.csv").select(
+    col("player_id").alias("id"),
+    concat_ws(" ", col("first_name"), col("last_name")).alias("name"),
+    col("flag_code").alias("country"),
+    to_date(col("birthdate"), "yyyy.MM.dd").alias("birthdate")
+  ).dropDuplicates("id")
+
+def matchs(spark: SparkSession): DataFrame =
+  lire(spark, "match_scores_2020-2022.csv").select(
+    col("winner_id").alias("src"), col("loser_id").alias("dst"),
+    col("tourn_id"), col("tourn_name"),
+    to_date(col("tourn_start_date"), "yyyy.MM.dd").alias("tourn_start_date"),
+    col("tourn_start_year").cast("int").alias("year"),
+    col("tourn_round").alias("round"),
+    col("tourn_round_order").cast("int").alias("round_order"),
+    col("match_score"), col("match_id"))
+\end{scala}
+
+\paragraph{Q2 --- Graphe et joueurs manquants.} Un premier essai sur le tournoi de
+Doha 2020 n'affichait qu'une seule demi-finale. La cause : 336 joueurs des matchs
+sont absents de \fpath{player\_overviews.csv}, et le motif \code{find} écarte toute
+arête dont un sommet n'existe pas. Une jointure \code{left\_anti} retrouve ces
+identifiants et les ajoute comme sommets « Inconnu (\textit{id}) ». Le graphe passe
+de 10\,911 à \textbf{11\,247 sommets}, pour \textbf{9\,725 arêtes}, et les 9 matchs
+manquants de Doha réapparaissent (39 lignes au lieu de 30).
+
+\begin{scala}
+val absents = ids.join(connus, Seq("id"), "left_anti")
+val ajoutes = absents.select(col("id"),
+  concat(lit("Inconnu ("), col("id"), lit(")")).alias("name"),
+  lit(null).cast("string").alias("country"), lit(null).cast("date").alias("birthdate"))
+GraphFrame(connus.union(ajoutes), aretes)
+\end{scala}
+
+\paragraph{Q3 --- Résultats d'un tournoi.} La fonction \code{afficherTournoi} prend le
+graphe, le nom du tournoi et l'année. Elle cherche le motif
+\code{(w)-[m]->(l)}, filtre sur le tournoi et l'année, puis trie par
+\code{round\_order} (1 pour la finale). Extrait pour Doha 2020 :
+
+\begin{console}
++----+--------------+-----------+---------------+-----------------+-----------+
+|year|round         |round_order|Winner         |Loser            |match_score|
++----+--------------+-----------+---------------+-----------------+-----------+
+|2020|Finals        |1          |Andrey Rublev  |Corentin Moutet  |62 76(3)   |
+|2020|Semi-Finals   |2          |Corentin Moutet|Stan Wawrinka    |36 75 63   |
+|2020|Semi-Finals   |2          |Andrey Rublev  |Inconnu (ki95)   |63 61      |
+|2020|Quarter-Finals|3          |Inconnu (ki95) |Marton Fucsovics |62 60      |
+|2020|Quarter-Finals|3          |Corentin Moutet|Fernando Verdasco|64 46 64   |
+...  (39 matchs au total, jusqu'au 1er tour de qualification)
+\end{console}
+
+\subsection{Question 4 : sous-graphe de la finale ATP 2020}
+\membre{Ayman BOUATTANE (membre D) --- \code{TennisD.scala}, questions 4 à 8}
+
+Les questions 4 à 8 réutilisent le graphe du membre C
+(\code{TennisC.construireGraphe}). Chaque question est une fonction appelée depuis
+\code{main}. Le sous-graphe de la finale ATP (« nitto-atp-finals ») de 2020 est
+obtenu par un filtre sur les arêtes, suivi de la suppression des sommets isolés :
+
+\begin{scala}
+def sub_graph_finals(spark: SparkSession, graph: GraphFrame): GraphFrame = {
+  import spark.implicits._
+  val subgraph = graph.filterEdges("tourn_name = 'nitto-atp-finals' and year = 2020")
+    .dropIsolatedVertices()
+  ...
+  return subgraph
+}
+\end{scala}
+
+Le sous-graphe contient \textbf{8 joueurs et 15 matchs} : 12 matchs de poule
+(« Round Robin »), 2 demi-finales et la finale. Les huit joueurs sont Djokovic,
+Medvedev, Nadal, Rublev, Schwartzman, Thiem, Tsitsipas et Zverev.
+
+\subsection{Question 5 : détection des deux groupes}
+
+En phase de poule, un joueur ne rencontre que les joueurs de son groupe. Si l'on ne
+garde que les arêtes « Round Robin », le graphe se sépare donc en deux parties
+qu'aucun match ne relie. Les \textbf{composantes connexes} donnent alors les deux
+groupes, sans connaître le tirage au sort. L'algorithme de GraphFrames exige un
+répertoire de checkpoint.
+
+\begin{scala}
+def groupes_finals(spark: SparkSession, subgraph: GraphFrame): DataFrame = {
+  spark.sparkContext.setCheckpointDir("sortie/checkpoint_tennis")
+  // un joueur ne rencontre en poule que les joueurs de son groupe :
+  // chaque composante connexe est donc un groupe
+  val round_robin = subgraph.filterEdges("round = 'Round Robin'").dropIsolatedVertices()
+  val result = round_robin.connectedComponents.run()
+  result.sort("component").groupBy("component")
+    .agg(count("id").alias("nb_joueurs"), collect_list("name").alias("joueurs"))
+    .show(false)
+  return result
+}
+\end{scala}
+
+\begin{console}
++------------+----------+----------------------------------------------------------------------+
+|component   |nb_joueurs|joueurs                                                               |
++------------+----------+----------------------------------------------------------------------+
+|111669149696|4         |[Daniil Medvedev, Diego Schwartzman, Alexander Zverev, Novak Djokovic]|
+|463856467968|4         |[Dominic Thiem, Stefanos Tsitsipas, Andrey Rublev, Rafael Nadal]      |
++------------+----------+----------------------------------------------------------------------+
+\end{console}
+
+Chaque composante contient bien 4 joueurs et 6 matchs, soit toutes les paires
+possibles entre 4 joueurs. Le numéro \code{component} est l'identifiant interne
+attribué par l'algorithme ; il sert seulement à distinguer les deux groupes.
+
+\subsection{Question 6 : les deux qualifiés de chaque groupe}
+
+Le nombre de victoires en poule est le degré sortant dans le sous-graphe
+« Round Robin ». Une jointure externe avec \code{coalesce} donne 0 victoire à un
+joueur qui n'a gagné aucun match. Pour chacun des deux groupes, on trie ensuite ses
+joueurs par nombre de victoires décroissant et on garde les deux premiers
+(\code{limit(2)}).
+
+\begin{scala}
+val victoires = subgraph.filterEdges("round = 'Round Robin'").outDegrees
+// Un joueur sans victoire n'a pas de degré sortant : on lui donne 0
+val classement = groupes.join(victoires, Seq("id"), "left")
+  .withColumn("victoires", coalesce('outDegree, lit(0)))
+  .select("component", "name", "victoires")
+// Pour chaque groupe, garder les deux joueurs qui ont le plus de victoires
+classement.select("component").distinct().collect().foreach { groupe =>
+  classement.filter('component === groupe.getLong(0))
+    .sort('victoires.desc).limit(2).show(false)
+}
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Joueurs qualifiés pour les demi-finales de la finale ATP 2020}\label{tab:qualifies}
+\begin{tabular}{cll}
+\toprule
+\textbf{Groupe} & \textbf{Qualifié} & \textbf{Victoires en poule} \\
+\midrule
+1 & Daniil Medvedev & 3 \\
+1 & Novak Djokovic & 2 \\
+2 & Dominic Thiem & 2 \\
+2 & Rafael Nadal & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le résultat est cohérent avec la suite du graphe : en demi-finale, Thiem bat
+Djokovic et Medvedev bat Nadal, puis Medvedev remporte la finale contre Thiem. Le
+nombre de victoires suffit ici à désigner les qualifiés sans ambiguïté : dans le
+groupe 1, Zverev a 1 victoire et Schwartzman aucune ; dans le groupe 2, Rublev et
+Tsitsipas n'en ont qu'une chacun.
+
+\subsection{Question 7 : sous-graphe des tournois les plus importants}
+
+Le fichier des matchs ne contient pas la catégorie du tournoi. Nous la lisons dans
+\fpath{tournaments\_2020-2022.csv} et la joignons aux arêtes sur le couple
+(\code{tourn\_id}, \code{year}) : l'identifiant seul ne suffit pas, car un même
+tournoi revient chaque année. Nous gardons les catégories « Grand Slam »,
+« Masters 1000 » et « ATP 500 », puis nous reconstruisons le graphe avec les mêmes
+sommets.
+
+\begin{scala}
+val tournaments_DF = spark.read.format("csv").option("header", "true")
+  .load("datasource/tournaments_2020-2022.csv")
+  .select('tourn_id, 'tourn_start_year.cast("int").alias("year"), 'tourn_type)
+val edges_extrait = graph.edges.join(tournaments_DF, Seq("tourn_id", "year"))
+  .filter('tourn_type.isin("Grand Slam", "Masters 1000", "ATP 500"))
+val graph_filtered = GraphFrame(graph.vertices, edges_extrait).dropIsolatedVertices()
+\end{scala}
+
+Le sous-graphe contient \textbf{519 joueurs et 5\,588 matchs}. Chaque match a
+trouvé son tournoi dans le fichier : aucune clé n'est restée sans correspondance.
+
+\begin{table}[H]\centering
+\caption{Matchs et tournois retenus par année et par catégorie}\label{tab:categories}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Année} & \textbf{Grand Slam} & \textbf{Masters 1000} & \textbf{ATP 500} \\
+\midrule
+2020 & 605 matchs (3 tournois) & 274 (3) & 298 (7) \\
+2021 & 956 (4) & 707 (8) & 475 (9) \\
+2022 & 956 (4) & 718 (8) & 599 (13) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La saison 2020 se distingue nettement : à cause de la pandémie de COVID-19,
+Wimbledon a été annulé (3 tournois du Grand Chelem au lieu de 4) et seuls 3 Masters
+1000 ont été joués.
+
+\subsection{Question 8 : les dix meilleurs joueurs de 2020}
+
+\remarque[Choix préalable]{Le fichier contient aussi les tours de qualification
+(« 1st/2nd/3rd Round Qualifying »). Lors d'un premier essai, un joueur issu des
+qualifications (Pedro Martinez) entrait dans le top 10 grâce à ses seules victoires
+en qualification. Pour mesurer la performance dans les tournois eux-mêmes, nous ne
+gardons que le tableau principal de l'année 2020.}
+
+\begin{scala}
+def graph_2020(graph: GraphFrame): GraphFrame =
+  graph.filterEdges("year = 2020 and round not like '%Qualifying%'").dropIsolatedVertices()
+\end{scala}
+
+\paragraph{Première alternative : nombre de victoires.} Le nombre de matchs gagnés
+est le degré sortant (\code{outDegrees}). À égalité, les joueurs sont rangés par
+ordre alphabétique.
+
+\paragraph{Deuxième alternative : PageRank sur le graphe inversé.} Comme dans la
+partie I.1, les arêtes sont inversées (le perdant pointe vers le vainqueur), puis
+PageRank est appliqué avec une probabilité de réinitialisation de 0,15 et 10
+itérations. Une victoire contre un joueur lui-même important rapporte alors plus
+qu'une victoire contre un joueur faible.
+
+\begin{scala}
+val reversed_edges = graph_2020_DF.edges.withColumn("newSrc", col("dst"))
+  .withColumn("newDst", col("src")).drop("dst", "src")
+  .withColumnRenamed("newSrc", "src").withColumnRenamed("newDst", "dst")
+val reversed_graph = GraphFrame(graph_2020_DF.vertices, reversed_edges)
+val results = reversed_graph.pageRank.resetProbability(0.15).maxIter(10).run()
+results.vertices.select("name", "country", "pagerank").sort('pagerank.desc).show(10, false)
+\end{scala}
+
+\begin{table}[H]\centering
+\caption{Top 10 des joueurs en 2020 (Grand Slam, Masters 1000 et ATP 500)}\label{tab:top10}
+\small
+\begin{tabular}{clc@{\hskip 1.2cm}lc}
+\toprule
+& \multicolumn{2}{c}{\textbf{Nombre de victoires}} & \multicolumn{2}{c}{\textbf{PageRank (graphe inversé)}} \\
+\textbf{\#} & \textbf{Joueur} & \textbf{Victoires} & \textbf{Joueur} & \textbf{Score} \\
+\midrule
+1 & Novak Djokovic (SRB) & 33 & Novak Djokovic (SRB) & 10,48 \\
+2 & Andrey Rublev (RUS) & 32 & Rafael Nadal (ESP) & 8,15 \\
+3 & Stefanos Tsitsipas (GRE) & 22 & Dominic Thiem (AUT) & 7,77 \\
+4 & Dominic Thiem (AUT) & 21 & Andrey Rublev (RUS) & 7,36 \\
+5 & Rafael Nadal (ESP) & 21 & Pablo Carreno Busta (ESP) & 6,47 \\
+6 & Alexander Zverev (GER) & 19 & Alexander Zverev (GER) & 6,44 \\
+7 & Pablo Carreno Busta (ESP) & 19 & Diego Schwartzman (ARG) & 5,84 \\
+8 & Daniil Medvedev (RUS) & 18 & Daniil Medvedev (RUS) & 4,94 \\
+9 & Milos Raonic (CAN) & 18 & Stefanos Tsitsipas (GRE) & 4,76 \\
+10 & Borna Coric (CRO) & 15 & Lorenzo Sonego (ITA) & 4,25 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\remarque[Égalité à la 10\textsuperscript{e} place]{Le classement par victoires
+contient plusieurs égalités (Thiem et Nadal à 21, Zverev et Carreno Busta à 19,
+Medvedev et Raonic à 18), mais une seule touche la limite du top 10 : \textbf{quatre
+joueurs ont 15 victoires} (Borna Coric, Grigor Dimitrov, Karen Khachanov et Diego
+Schwartzman). Coric occupe la 10\textsuperscript{e} place uniquement parce que
+l'affichage range les égalités par ordre alphabétique : les trois autres le
+partagent avec lui. Le nombre de victoires ne suffit donc pas à départager la fin du
+classement, ce que PageRank permet de faire.}
+
+\paragraph{Comparaison.} Les deux méthodes placent Djokovic en tête et ont 8 joueurs
+sur 10 en commun. PageRank fait monter Nadal (2\textsuperscript{e} au lieu de
+5\textsuperscript{e}) et Thiem, dont les victoires sont venues contre des
+adversaires très bien classés : en 2020, Nadal a gagné Roland-Garros et Thiem l'US
+Open. À l'inverse, Rublev recule, car 19 de ses 32 victoires viennent de tournois
+ATP 500, contre des adversaires en moyenne moins forts ; Tsitsipas perd aussi des
+places. Raonic et Coric (ex æquo avec trois autres joueurs) sortent du top 10 au profit de Schwartzman et Sonego. Le
+classement PageRank est plus proche du classement ATP officiel de fin 2020
+(Djokovic, Nadal, Thiem), car il tient compte de la qualité des adversaires et pas
+seulement du nombre de matchs gagnés.

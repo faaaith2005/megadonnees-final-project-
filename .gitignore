@@ -6,3 +6,13 @@ out/
 /data/
 datasource/
 sortie/
+# fichiers intermédiaires LaTeX
+rapport/latex/*.aux
+rapport/latex/*.log
+rapport/latex/*.lof
+rapport/latex/*.lot
+rapport/latex/*.toc
+rapport/latex/*.out
+rapport/latex/*.fls
+rapport/latex/*.fdb_latexmk
+rapport/latex/main.pdf

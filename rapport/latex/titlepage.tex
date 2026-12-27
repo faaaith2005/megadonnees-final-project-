@@ -1,0 +1,71 @@
+% ======================================================================
+%  titlepage.tex — page de garde (identité UEMF / EIDIA)
+% ======================================================================
+\begin{titlepage}
+\thispagestyle{empty}
+\newgeometry{margin=1.5cm}
+\setlength{\fboxrule}{1.1pt}\setlength{\fboxsep}{12pt}
+
+\noindent\fcolorbox{uemfnavy}{white}{%
+\begin{minipage}[c][\dimexpr\textheight-2\fboxsep-2\fboxrule\relax][c]%
+                   {\dimexpr\textwidth-2\fboxsep-2\fboxrule\relax}
+\centering
+
+% --- logos ---
+\begin{minipage}[c]{0.48\linewidth}\raggedright
+  \includegraphics[height=1.9cm]{uemf.png}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.48\linewidth}\raggedleft
+  \includegraphics[height=1.7cm]{eidia.pdf}
+\end{minipage}
+
+\vspace{1.4cm}
+{\large\color{softgrey}\textsc{Rapport technique}}\\[3pt]
+{\normalsize\color{softgrey}\itshape Module Méga données II --- Projet de groupe}
+
+\vspace{0.5cm}
+{\color{rulegrey}\rule{0.72\linewidth}{0.8pt}}
+
+\vspace{0.7cm}
+{\Huge\bfseries\color{uemfblue} PROJET FINAL APACHE SPARK\par}
+\vspace{0.45cm}
+{\large\color{uemfnavy} Analyse de graphes, apprentissage automatique\\[3pt]
+et détection d'intrusions en temps réel\par}
+\vspace{0.35cm}
+{\normalsize\color{softgrey}\itshape Tournois de tennis (GraphX, GraphFrames) ---
+Prix Airbnb (MLlib) --- IDS (Kafka, Structured Streaming, HDFS)\par}
+
+\vspace{0.6cm}
+{\color{rulegrey}\rule{0.72\linewidth}{0.8pt}}
+
+\vspace{0.9cm}
+{\large\color{softgrey}Réalisé par\par}
+\vspace{0.25cm}
+{\large
+\renewcommand{\arraystretch}{1.35}
+\begin{tabular}{r@{\hskip 12pt}l}
+\color{softgrey}Membre A : & \color{uemfnavy}\textbf{Imane MALIKI}\\
+\color{softgrey}Membre B : & \color{uemfnavy}\textbf{Jade-Dine Atanda ALABI}\\
+\color{softgrey}Membre C : & \color{uemfnavy}\textbf{Hanae TALEBI}\\
+\color{softgrey}Membre D : & \color{uemfnavy}\textbf{Ayman BOUATTANE}\\
+\end{tabular}}
+
+\vspace{0.7cm}
+{\normalsize
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{r@{\hskip 10pt}l}
+\color{softgrey}Encadrant : & \color{uemfnavy}\textbf{Pr.\ Mountasser Imadeddine}\\
+\color{softgrey}Filière : & \color{uemfnavy}Cycle ingénieur --- Big Data Analytics\\
+\color{softgrey}Dépôt du projet : & \href{https://github.com/faaaith2005/megadonnees-final-project-}{\color{uemfblue}\small\texttt{github.com/faaaith2005/megadonnees-final-project-}}\\
+\end{tabular}}
+
+\vfill
+{\color{rulegrey}\rule{0.5\linewidth}{0.5pt}}\\[5pt]
+{\normalsize\color{uemfnavy}\textbf{École d'Ingénierie Digitale et d'Intelligence Artificielle --- EIDIA}}\\
+{\small\color{softgrey}Université Euromed de Fès}\\[5pt]
+{\small\color{softgrey}Année universitaire 2026--2027}
+
+\end{minipage}}
+
+\end{titlepage}
+\restoregeometry

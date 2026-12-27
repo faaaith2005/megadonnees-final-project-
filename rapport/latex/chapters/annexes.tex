@@ -1,0 +1,53 @@
+% ======================================================================
+%  Annexes
+% ======================================================================
+\chapter{Commandes de lancement}\label{annexe:lancement}
+
+\paragraph{Préparation.} Les fichiers de données sont placés dans
+\fpath{datasource/} (tennis, Airbnb, et CICIDS2017 dans \fpath{datasource/cicids/}).
+Le jeu de test préparé peut être téléchargé par le lien de \fpath{sortie.txt} et
+décompressé dans \fpath{sortie/test}.
+
+\paragraph{Programmes batch.} Chaque programme se lance avec Maven, en donnant le nom
+de l'objet Scala :
+
+\begin{shell}
+mvn -q compile exec:exec -Dmain.class=TennisA      # TennisB, TennisC, TennisD
+mvn -q compile exec:exec -Dmain.class=AirbnbA      # AirbnbB, AirbnbC, AirbnbD
+mvn -q compile exec:exec -Dmain.class=Job1Preparation
+mvn -q compile exec:exec -Dmain.class=Job2Training
+\end{shell}
+
+\paragraph{Chaîne streaming.} Kafka et HDFS doivent être démarrés et les topics créés
+(\fpath{scripts/setup\_kafka\_hdfs.sh}). Chaque commande se lance dans son propre
+terminal :
+
+\begin{shell}
+mvn -q compile exec:exec -Dmain.class=Job4Streaming     # détection (console)
+./scripts/lancer_job5_job6.sh job5                       # alertes -> Kafka + HDFS
+./scripts/lancer_job5_job6.sh job6                       # tableau de bord
+./scripts/lancer_job5_job6.sh producteur 100 600         # 600 événements, 1 toutes les 100 ms
+\end{shell}
+
+La durée du micro-batch se règle avec la variable \code{TRIGGER}
+(par exemple \code{TRIGGER="10 seconds"}), et le répertoire HDFS des alertes avec
+\code{IDS\_BASE}. Les alertes se lisent ensuite avec :
+
+\begin{shell}
+kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic intrusion-alerts --from-beginning --property print.key=true
+hdfs dfs -ls /user/ids/alerts
+\end{shell}
+
+\chapter{Matrices de confusion du Job 2}\label{annexe:matrices}
+
+Les matrices sont affichées sous forme de liste « classe réelle $\rightarrow$ classe
+prédite : nombre ». Elles portent sur la validation, sauf la dernière, qui porte sur
+le test (membre A).
+
+\capture[0.75]{A/job2_cm_lr2}{Régression logistique, validation (extrait 1)}
+\capture[0.75]{A/job2_cm_lr3}{Régression logistique, validation (extrait 2)}
+\capture[0.75]{A/job2_cm_dt1}{Arbre de décision, validation (extrait 1)}
+\capture[0.75]{A/job2_cm_dt2}{Arbre de décision, validation (extrait 2)}
+\capture[0.75]{A/job2_cm_rf}{Forêt aléatoire, validation (extrait)}
+\capture[0.75]{A/job2_cm_test}{Forêt aléatoire, jeu de test (extrait)}

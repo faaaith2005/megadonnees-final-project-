@@ -82,7 +82,7 @@ object TennisB {
       .filter { case (_, (_, lossesOpt)) => lossesOpt.isEmpty }
       .map { case (_, (player, _)) => player.name }
       .collect()
-    println(aucuneDefaite.mkString(", "))
+    println(if (aucuneDefaite.isEmpty) "Aucun joueur" else aucuneDefaite.mkString(", "))
 
     // =========================================================================
     // Q13. Top 3 des joueurs les plus importants avec PageRank sur le graphe inversé
